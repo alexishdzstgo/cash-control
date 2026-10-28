@@ -10,9 +10,11 @@ interface OwnerLoginFormProps {
   onLoginSuccess: (session: OwnerSessionInfo) => void;
 }
 
+const isDev = process.env.NODE_ENV !== "production";
+
 export function OwnerLoginForm({ onLoginSuccess }: OwnerLoginFormProps) {
-  const [email, setEmail] = useState("dueno1@test.com");
-  const [password, setPassword] = useState("test1234");
+  const [email, setEmail] = useState(isDev ? "dueno1@test.com" : "");
+  const [password, setPassword] = useState(isDev ? "test1234" : "");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +39,7 @@ export function OwnerLoginForm({ onLoginSuccess }: OwnerLoginFormProps) {
         email: res.data.email,
         businessId: res.data.business.id,
         business: res.data.business,
+        defaultWorkstation: res.data.defaultWorkstation,
       });
     } catch (_err) {
       setError("Error de conexión al servidor local.");
@@ -121,36 +124,38 @@ export function OwnerLoginForm({ onLoginSuccess }: OwnerLoginFormProps) {
           />
         </div>
 
-        {/* Cuentas de prueba rápida en cash_control_test */}
-        <div className="pt-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
-            Cuentas de prueba locales:
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => handleSelectPreset("dueno1@test.com")}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition ${
-                email === "dueno1@test.com"
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-800 font-semibold"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              dueno1@test.com (Empresa A)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectPreset("dueno2@test.com")}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition ${
-                email === "dueno2@test.com"
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-800 font-semibold"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              dueno2@test.com (Empresa B)
-            </button>
+        {/* Cuentas de prueba rápida en cash_control_test (solo desarrollo) */}
+        {isDev && (
+          <div className="pt-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              Cuentas de prueba locales:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectPreset("dueno1@test.com")}
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition ${
+                  email === "dueno1@test.com"
+                    ? "border-emerald-600 bg-emerald-50 text-emerald-800 font-semibold"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                dueno1@test.com (Empresa A)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPreset("dueno2@test.com")}
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition ${
+                  email === "dueno2@test.com"
+                    ? "border-emerald-600 bg-emerald-50 text-emerald-800 font-semibold"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                dueno2@test.com (Empresa B)
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         <button
           type="submit"

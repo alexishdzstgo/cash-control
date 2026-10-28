@@ -392,6 +392,12 @@ export interface OwnerLoginParams {
   password?: string;
 }
 
+export interface OwnerWorkstationInfo {
+  id: string;
+  name: string;
+  code: string;
+}
+
 export interface OwnerBusinessInfo {
   id: string;
   commercialName: string;
@@ -402,6 +408,7 @@ export interface OwnerLoginResult {
   ownerUserId: string;
   email: string;
   business: OwnerBusinessInfo;
+  defaultWorkstation?: OwnerWorkstationInfo;
   sessionToken: string;
 }
 
@@ -410,6 +417,7 @@ export interface OwnerSessionInfo {
   email: string;
   businessId: string;
   business: OwnerBusinessInfo;
+  defaultWorkstation?: OwnerWorkstationInfo;
 }
 
 export interface BusinessMemberItem {
@@ -429,4 +437,17 @@ export interface VerifyMemberPinResult {
   memberId: string;
   fullName?: string;
   role?: string;
+}
+
+export interface TreasuryResourceItem {
+  id: string;
+  businessId: string;
+  code: string;
+  name: string;
+  type: "cash_box" | "bank_account" | "suspense_account" | "other";
+  currency: string;
+  currentBalanceCents: number;
+  currentBalancePesos: number;
+  isUnderCutAudit: boolean;
+  isActive: boolean;
 }

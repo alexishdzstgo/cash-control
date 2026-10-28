@@ -33,6 +33,7 @@ import type {
   ResolveIncidenceParams,
   ResolveIncidenceResult,
   ShiftStatusResult,
+  TreasuryResourceItem,
   V2ApiResponse,
   VerifyMemberPinParams,
   VerifyMemberPinResult,
@@ -536,6 +537,21 @@ export const v2Client = {
       });
 
       return (await res.json()) as V2ApiResponse<VerifyMemberPinResult>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta los recursos de tesorería (cajas físicas y cuentas bancarias) de la empresa autenticada.
+   */
+  async getTreasuryResources(): Promise<V2ApiResponse<TreasuryResourceItem[]>> {
+    try {
+      const res = await fetch("/api/v2/treasury/resources", {
+        method: "GET",
+      });
+
+      return (await res.json()) as V2ApiResponse<TreasuryResourceItem[]>;
     } catch (err) {
       return normalizeV2Error(err);
     }

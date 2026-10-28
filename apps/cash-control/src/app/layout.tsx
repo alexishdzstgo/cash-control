@@ -9,6 +9,7 @@ import { MockSessionProvider } from "@/components/session/MockSessionContext";
 import { SettingsProvider } from "@/components/settings/SettingsContext";
 import { NotificationProvider } from "@/components/shared/NotificationProvider";
 import { ShiftProvider } from "@/components/shifts/ShiftContext";
+import { TerminalSessionProvider } from "@/features/session/TerminalSessionContext";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -42,17 +43,19 @@ export default function RootLayout({
       <body className="h-full">
         <CommissionRulesProvider>
           <MockSessionProvider>
-            <ShiftProvider>
-              <BusinessFundsProvider>
-                <FinancialAlertsProvider>
-                  <ReceiptPreferencesProvider>
-                    <SettingsProvider>
-                      <NotificationProvider>{children}</NotificationProvider>
-                    </SettingsProvider>
-                  </ReceiptPreferencesProvider>
-                </FinancialAlertsProvider>
-              </BusinessFundsProvider>
-            </ShiftProvider>
+            <TerminalSessionProvider>
+              <ShiftProvider>
+                <BusinessFundsProvider>
+                  <FinancialAlertsProvider>
+                    <ReceiptPreferencesProvider>
+                      <SettingsProvider>
+                        <NotificationProvider>{children}</NotificationProvider>
+                      </SettingsProvider>
+                    </ReceiptPreferencesProvider>
+                  </FinancialAlertsProvider>
+                </BusinessFundsProvider>
+              </ShiftProvider>
+            </TerminalSessionProvider>
           </MockSessionProvider>
         </CommissionRulesProvider>
       </body>

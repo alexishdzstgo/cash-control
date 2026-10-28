@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   createOwnerSessionToken,
   OWNER_SESSION_COOKIE,
+  verifyPassword,
 } from "@/lib/api-v2/server/auth";
 import { getV2LocalPool } from "@/lib/api-v2/server/db";
 import type {
@@ -46,6 +47,7 @@ export async function POST(
       SELECT 
         u.id AS owner_user_id,
         u.email,
+        u.encrypted_password,
         b.id AS business_id,
         b.commercial_name,
         b.legal_name,
@@ -71,6 +73,32 @@ export async function POST(
       );
     }
 
+    // Verificar contraseña de forma criptográfica y timing-safe
+    if (
+      !row.encrypted_password ||
+      !verifyPassword(password, row.encrypted_password)
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "UNAUTHORIZED",
+          message: "Credenciales inválidas. Correo o contraseña incorrectos.",
+        },
+        { status: 401 },
+      );
+    }
+
+    // Obtener la estación de trabajo activa por defecto de la empresa
+    const wsQuery = `
+      SELECT id, name, code
+      FROM public.workstations
+      WHERE business_id = $1 AND is_active = true
+      ORDER BY created_at ASC
+      LIMIT 1;
+    `;
+    const wsRes = await pool.query(wsQuery, [row.business_id]);
+    const wsRow = wsRes.rows[0];
+
     // Generar token firmado de sesión para el dueño
     const sessionToken = createOwnerSessionToken({
       ownerUserId: row.owner_user_id,
@@ -86,6 +114,13 @@ export async function POST(
         commercialName: row.commercial_name,
         legalName: row.legal_name,
       },
+      defaultWorkstation: wsRow
+        ? {
+            id: wsRow.id,
+            name: wsRow.name,
+            code: wsRow.code,
+          }
+        : undefined,
       sessionToken,
     };
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { GlobalFinancialStatus } from "./GlobalFinancialStatus";
 import { UserParticipationMenu } from "@/components/participation/UserParticipationMenu";
+import { GlobalFinancialStatus } from "./GlobalFinancialStatus";
+import { ShiftHeaderBadge } from "./ShiftHeaderBadge";
 
 export function Header() {
   return (
@@ -10,7 +11,8 @@ export function Header() {
         <GlobalFinancialStatus />
       </div>
 
-      <div className="shrink-0">
+      <div className="flex shrink-0 items-center gap-3">
+        <ShiftHeaderBadge />
         <UserParticipationMenu />
       </div>
     </header>

@@ -47,6 +47,16 @@ export async function GET(
       );
     }
 
+    const wsQuery = `
+      SELECT id, name, code
+      FROM public.workstations
+      WHERE business_id = $1 AND is_active = true
+      ORDER BY created_at ASC
+      LIMIT 1;
+    `;
+    const wsRes = await pool.query(wsQuery, [ownerSession.businessId]);
+    const wsRow = wsRes.rows[0];
+
     return NextResponse.json(
       {
         ok: true as const,
@@ -59,6 +69,13 @@ export async function GET(
             commercialName: row.commercial_name,
             legalName: row.legal_name,
           },
+          defaultWorkstation: wsRow
+            ? {
+                id: wsRow.id,
+                name: wsRow.name,
+                code: wsRow.code,
+              }
+            : undefined,
         },
       },
       { status: 200 },

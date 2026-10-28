@@ -37,6 +37,10 @@ import type {
 const SESSION_STORAGE_KEY = "cash_control_v2_terminal_session";
 
 interface TerminalSessionContextType {
+  // Entidades asociadas
+  businessId: string | null;
+  workstationId: string | null;
+
   // Estado de turno
   hasOpenShift: boolean;
   shiftId: string | null;
@@ -95,13 +99,20 @@ const TerminalSessionContext = createContext<TerminalSessionContextType | null>(
 
 export function TerminalSessionProvider({
   children,
-  businessId,
-  workstationId,
+  businessId: propBusinessId,
+  workstationId: propWorkstationId,
 }: {
   children: React.ReactNode;
-  businessId: string;
-  workstationId: string;
+  businessId?: string;
+  workstationId?: string;
 }) {
+  const [effectiveBusinessId, setEffectiveBusinessId] = useState<string | null>(
+    propBusinessId || null,
+  );
+  const [effectiveWorkstationId, setEffectiveWorkstationId] = useState<
+    string | null
+  >(propWorkstationId || null);
+
   const [hasOpenShift, setHasOpenShift] = useState(false);
   const [shiftId, setShiftId] = useState<string | null>(null);
   const [shiftFolio, setShiftFolio] = useState<string | null>(null);
@@ -125,22 +136,64 @@ export function TerminalSessionProvider({
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Sincronizar props entrantes si cambian
+  useEffect(() => {
+    if (propBusinessId) setEffectiveBusinessId(propBusinessId);
+    if (propWorkstationId) setEffectiveWorkstationId(propWorkstationId);
+  }, [propBusinessId, propWorkstationId]);
+
+  // Si no se proporcionaron props, resolver automáticamente desde la sesión del dueño
+  useEffect(() => {
+    let cancelled = false;
+
+    async function resolveEntities() {
+      if (!effectiveBusinessId || !effectiveWorkstationId) {
+        try {
+          const sessionRes = await v2Client.getOwnerSession();
+          if (cancelled) return;
+          if (sessionRes.ok && sessionRes.data) {
+            setEffectiveBusinessId(sessionRes.data.businessId);
+            if (sessionRes.data.defaultWorkstation) {
+              setEffectiveWorkstationId(sessionRes.data.defaultWorkstation.id);
+            }
+          }
+        } catch {
+          // Si no hay sesión de dueño activa, se mantendrá en null
+        }
+      }
+    }
+
+    void resolveEntities();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveBusinessId, effectiveWorkstationId]);
+
   // Inicializar token desde sessionStorage (aislado por pestaña)
   useEffect(() => {
     try {
       const stored = sessionStorage.getItem(SESSION_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (parsed.token && parsed.workstationId === workstationId) {
-          setSessionToken(parsed.token);
-          setOperatorMemberId(parsed.operatorMemberId || null);
-          setOperatorName(parsed.operatorName || null);
+        if (parsed.token) {
+          if (
+            !effectiveWorkstationId ||
+            parsed.workstationId === effectiveWorkstationId
+          ) {
+            setSessionToken(parsed.token);
+            setOperatorMemberId(parsed.operatorMemberId || null);
+            setOperatorName(parsed.operatorName || null);
+            if (!effectiveWorkstationId && parsed.workstationId) {
+              setEffectiveWorkstationId(parsed.workstationId);
+            }
+          }
         }
       }
     } catch {
       // Si sessionStorage no está disponible o falla el parseo, continuar en memoria
     }
-  }, [workstationId]);
+  }, [effectiveWorkstationId]);
 
   // Actualizar estado de turno y validar token contra PostgreSQL local
   const refreshStatus = useCallback(
@@ -192,10 +245,10 @@ export function TerminalSessionProvider({
   );
 
   useEffect(() => {
-    if (businessId && workstationId) {
-      void refreshStatus(businessId, workstationId);
+    if (effectiveBusinessId && effectiveWorkstationId) {
+      void refreshStatus(effectiveBusinessId, effectiveWorkstationId);
     }
-  }, [businessId, workstationId, refreshStatus]);
+  }, [effectiveBusinessId, effectiveWorkstationId, refreshStatus]);
 
   // Apertura de turno
   const openShift = useCallback(
@@ -339,6 +392,8 @@ export function TerminalSessionProvider({
   return (
     <TerminalSessionContext.Provider
       value={{
+        businessId: effectiveBusinessId,
+        workstationId: effectiveWorkstationId,
         hasOpenShift,
         shiftId,
         shiftFolio,

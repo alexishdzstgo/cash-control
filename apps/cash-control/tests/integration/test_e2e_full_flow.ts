@@ -109,11 +109,21 @@ async function main() {
     assert(!jsonFail.ok && jsonFail.code === "UNAUTHORIZED");
     console.log("  ✓ 1.1 Rechazo correcto de usuario inexistente (401 UNAUTHORIZED).");
 
-    // 1.2 Login exitoso Dueño Empresa A
+    // 1.2 Intento fallido con contraseña incorrecta para usuario existente
+    const reqBadPass = new Request("http://localhost/api/v2/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: OWNER_A_EMAIL, password: "incorrect_password" }),
+    });
+    const resBadPass = await loginRoute(reqBadPass);
+    assert.strictEqual(resBadPass.status, 401, "Debe rechazar contraseña incorrecta con 401");
+    console.log("  ✓ 1.2 Rechazo criptográfico de contraseña errónea (401 UNAUTHORIZED).");
+
+    // 1.3 Login exitoso Dueño Empresa A
     const reqA = new Request("http://localhost/api/v2/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: OWNER_A_EMAIL, password: "test_local_password" }),
+      body: JSON.stringify({ email: OWNER_A_EMAIL, password: "test1234" }),
     });
     const resA = await loginRoute(reqA);
     assert.strictEqual(resA.status, 200, "Login de dueño A debe responder 200");
@@ -123,13 +133,13 @@ async function main() {
     assert.strictEqual(jsonA.data.business.id, BIZ_A_ID);
     assert(jsonA.data.sessionToken.includes("."), "Debe generar token firmado HMAC-SHA256");
     ownerTokenA = jsonA.data.sessionToken;
-    console.log(`  ✓ 1.2 Dueño Empresa A autenticado: ${jsonA.data.email} (${jsonA.data.business.commercialName}).`);
+    console.log(`  ✓ 1.3 Dueño Empresa A autenticado: ${jsonA.data.email} (${jsonA.data.business.commercialName}).`);
 
-    // 1.3 Login exitoso Dueño Empresa B
+    // 1.4 Login exitoso Dueño Empresa B
     const reqB = new Request("http://localhost/api/v2/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: OWNER_B_EMAIL, password: "test_local_password" }),
+      body: JSON.stringify({ email: OWNER_B_EMAIL, password: "test1234" }),
     });
     const resB = await loginRoute(reqB);
     assert.strictEqual(resB.status, 200);
@@ -137,7 +147,7 @@ async function main() {
     assert(jsonB.ok);
     assert.strictEqual(jsonB.data.business.id, BIZ_B_ID);
     ownerTokenB = jsonB.data.sessionToken;
-    console.log(`  ✓ 1.3 Dueño Empresa B autenticado: ${jsonB.data.email} (${jsonB.data.business.commercialName}).`);
+    console.log(`  ✓ 1.4 Dueño Empresa B autenticado: ${jsonB.data.email} (${jsonB.data.business.commercialName}).`);
   }
 
   // ---------------------------------------------------------------------------

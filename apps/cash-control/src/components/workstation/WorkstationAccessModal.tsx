@@ -7,7 +7,7 @@ import type { RegisteredUser } from "./types";
 import { UserPinStep } from "./UserPinStep";
 import { UserSelectionStep } from "./UserSelectionStep";
 
-type ModalStep = "selection" | "pin"; 
+type ModalStep = "selection" | "pin";
 
 interface WorkstationAccessModalProps {
   open: boolean;
@@ -18,7 +18,10 @@ interface WorkstationAccessModalProps {
   onAccess: (userId: string) => void;
   onJoin: (userId: string) => void;
   onCancel: () => void;
-  onVerifyPin?: (userId: string, pin: string) => Promise<{ ok: boolean; error?: string }>;
+  onVerifyPin?: (
+    userId: string,
+    pin: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function WorkstationAccessModal({
@@ -137,7 +140,11 @@ export function WorkstationAccessModal({
             selectedUserAvatar={getUserAvatar(selectedUser.userId)}
             onBack={handleBack}
             onConfirm={handleConfirm}
-            onVerifyPin={onVerifyPin ? (pin) => onVerifyPin(selectedUser.userId, pin) : undefined}
+            onVerifyPin={
+              onVerifyPin
+                ? (pin) => onVerifyPin(selectedUser.userId, pin)
+                : undefined
+            }
           />
         )
       )}

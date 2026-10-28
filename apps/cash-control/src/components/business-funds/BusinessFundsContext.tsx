@@ -23,6 +23,7 @@ import {
   getAdministrativeResources,
   validateAdministrativeWithdrawal,
 } from "@/lib/administrativeMovements";
+import { v2Client } from "@/lib/api-v2/client";
 import {
   calculateCommission,
   centsToPesos,
@@ -49,7 +50,11 @@ import type {
   AdministrativeMovement,
   AdministrativeMovementType,
 } from "@/types/administrativeMovement";
-import type { BankAccountBalance, CashBalance, ReservedOperation } from "@/types/balance";
+import type {
+  BankAccountBalance,
+  CashBalance,
+  ReservedOperation,
+} from "@/types/balance";
 import type {
   AppliedCommissionSnapshot,
   CommissionLocation,
@@ -120,7 +125,9 @@ type BusinessFundsContextValue = {
     operation?: Operation;
     error?: string;
   }>;
-  addOperationClarification: (input: AddOperationClarificationInput) => Promise<{
+  addOperationClarification: (
+    input: AddOperationClarificationInput,
+  ) => Promise<{
     success: boolean;
     operation?: Operation;
     error?: string;
@@ -174,36 +181,48 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
 
   async function refreshFinancialData() {
     try {
-      const [banksRes, movesRes, opsRes, cashRes] = await Promise.all([
-        fetch(`/api/banks?t=${Date.now()}`),
-        fetch(`/api/movements?t=${Date.now()}`),
-        fetch(`/api/operations?t=${Date.now()}`),
-        fetch(`/api/cash-boxes?t=${Date.now()}`)
-      ]);
+      // 1. Priorizar recursos de tesorería del Núcleo v2 (PostgreSQL local)
+      try {
+        const treasuryRes = await v2Client.getTreasuryResources();
+        if (treasuryRes.ok && treasuryRes.data && treasuryRes.data.length > 0) {
+          const cashBox = treasuryRes.data.find((r) => r.type === "cash_box");
+          if (cashBox) {
+            setCash((current) => ({
+              ...current,
+              id: cashBox.id,
+              name: cashBox.name,
+              physicalBalance: cashBox.currentBalancePesos,
+            }));
+          }
 
-      if (banksRes.ok) {
-        const data = await banksRes.json();
-        if (data.ok && data.accounts) {
-          setBanks((currentBanks) => {
-            return data.accounts.map((acc: any) => {
-              const existingIdx = currentBanks.findIndex((b) => b.id === acc.id);
-              const reservedOps = existingIdx >= 0 ? currentBanks[existingIdx].reservedOperations : [];
-              return {
-                id: acc.id,
-                bankName: acc.accountName,
-                accountName: `**** ${acc.accountLastDigits || "0000"}`,
-                rawAccountName: acc.accountName || "",
-                rawAccountLastDigits: acc.accountLastDigits || "",
-                realBalance: acc.realBalance || 0,
-                reservedOperations: reservedOps,
-                status: acc.status === "active" ? "available" : "unavailable",
-              };
-            });
-          });
+          const bankAccounts = treasuryRes.data.filter(
+            (r) => r.type === "bank_account",
+          );
+          if (bankAccounts.length > 0) {
+            setBanks(
+              bankAccounts.map((b) => ({
+                id: b.id,
+                bankName: b.name,
+                accountName: b.code,
+                rawAccountName: b.name,
+                rawAccountLastDigits: b.code.slice(-4),
+                realBalance: b.currentBalancePesos,
+                reservedOperations: [],
+                status: b.isActive ? "available" : "unavailable",
+              })),
+            );
+          }
         }
+      } catch (v2Err) {
+        console.warn("No se pudieron cargar recursos v2:", v2Err);
       }
 
-      if (movesRes.ok) {
+      const [movesRes, opsRes] = await Promise.all([
+        fetch(`/api/movements?t=${Date.now()}`).catch(() => null),
+        fetch(`/api/operations?t=${Date.now()}`).catch(() => null),
+      ]);
+
+      if (movesRes?.ok) {
         const movesData = await movesRes.json();
         if (movesData.ok) {
           setMovements(movesData.movements);
@@ -212,7 +231,7 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
 
       let reservedDocs: ReservedOperation[] = [];
 
-      if (opsRes.ok) {
+      if (opsRes?.ok) {
         const opsData = await opsRes.json();
         if (opsData.ok) {
           setOperations(opsData.operations);
@@ -231,21 +250,9 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
               });
             }
           });
-        }
-      }
-
-      if (cashRes.ok) {
-        const cashData = await cashRes.json();
-        if (cashData.ok && cashData.cashBoxes && cashData.cashBoxes.length > 0) {
-          const box = cashData.cashBoxes[0];
           setCash((current) => ({
             ...current,
-            id: box.id,
-            name: box.name,
-            physicalBalance: box.realBalance,
-            lowBalanceThreshold: box.lowBalanceThreshold,
-            criticalBalanceThreshold: box.criticalBalanceThreshold,
-            reservedOperations: reservedDocs
+            reservedOperations: reservedDocs,
           }));
         }
       }
@@ -253,7 +260,6 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
       console.error("Failed to refresh financial data", e);
     }
   }
-
 
   useEffect(() => {
     refreshFinancialData();
@@ -264,7 +270,9 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     [cash, banks],
   );
 
-  async function registerMovement(input: RegisterAdministrativeMovementInput): Promise<{
+  async function registerMovement(
+    input: RegisterAdministrativeMovementInput,
+  ): Promise<{
     success: boolean;
     movement?: AdministrativeMovement;
     error?: string;
@@ -331,7 +339,11 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     const currentShift = getCurrentShift();
     if (!currentShift)
       return { success: false, error: "No hay un turno abierto." };
-    const operationInput: Operation = { ...input, shiftId: currentShift.id, id: "" };
+    const operationInput: Operation = {
+      ...input,
+      shiftId: currentShift.id,
+      id: "",
+    };
 
     // We pass operationInput without ID just to calculate validity
     const validation = validateOperationFinancialImpact({
@@ -363,12 +375,12 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     const { authenticatedUser: actor, participants } = deliverySession.current;
     return Boolean(
       getCurrentShift()?.status === "open" &&
-      actor &&
-      participants.some(
-        (participant) =>
-          participant.userId === actor.userId &&
-          participant.status === "active",
-      ),
+        actor &&
+        participants.some(
+          (participant) =>
+            participant.userId === actor.userId &&
+            participant.status === "active",
+        ),
     );
   }
 
@@ -484,7 +496,9 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function addOperationClarification(input: AddOperationClarificationInput): Promise<{
+  async function addOperationClarification(
+    input: AddOperationClarificationInput,
+  ): Promise<{
     success: boolean;
     operation?: Operation;
     error?: string;
@@ -583,7 +597,9 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     };
   }
 
-  async function correctClientOperation(input: CorrectClientOperationInput): Promise<{
+  async function correctClientOperation(
+    input: CorrectClientOperationInput,
+  ): Promise<{
     success: boolean;
     operation?: Operation;
     correction?: OperationCorrection;
@@ -853,7 +869,9 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function correctMovement(input: CorrectAdministrativeMovementInput): Promise<{
+  async function correctMovement(
+    input: CorrectAdministrativeMovementInput,
+  ): Promise<{
     success: boolean;
     movement?: AdministrativeMovement;
     error?: string;
