@@ -11,6 +11,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useMockSession } from "@/components/session/MockSessionContext";
 import { v2Client } from "@/lib/api-v2/client";
 import type {
   ReceiptBusinessIdentity,
@@ -67,6 +68,7 @@ export function ReceiptPreferencesProvider({
 }: {
   children: ReactNode;
 }) {
+  const { authenticatedUser } = useMockSession();
   const [businessIdentity, setBusinessIdentity] =
     useState<ReceiptBusinessIdentity>(initialBusinessIdentity);
   const [preferences, setPreferences] = useState<ReceiptPreferences>(
@@ -99,7 +101,10 @@ export function ReceiptPreferencesProvider({
     }
   }, []);
 
+  const authUserId = authenticatedUser?.userId ?? null;
+
   useEffect(() => {
+    if (!authUserId) return;
     // Cargar solo cuando existe sesión de dueño activa (evita ruido 401 en /login)
     let cancelled = false;
     async function hydrateIfAuthenticated() {
@@ -111,7 +116,7 @@ export function ReceiptPreferencesProvider({
     return () => {
       cancelled = true;
     };
-  }, [reloadSettings]);
+  }, [authUserId, reloadSettings]);
 
   const hasUnsavedChanges = useMemo(
     () =>

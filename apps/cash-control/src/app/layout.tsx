@@ -51,9 +51,9 @@ export default function RootLayout({
       </head>
       <body className="h-full" suppressHydrationWarning>
         <ThemeProvider>
-          <CommissionRulesProvider>
-            <MockSessionProvider>
-              <TerminalSessionProvider>
+          <MockSessionProvider>
+            <TerminalSessionProvider>
+              <CommissionRulesProvider>
                 <ShiftProvider>
                   <BusinessFundsProvider>
                     <FinancialAlertsProvider>
@@ -67,9 +67,9 @@ export default function RootLayout({
                     </FinancialAlertsProvider>
                   </BusinessFundsProvider>
                 </ShiftProvider>
-              </TerminalSessionProvider>
-            </MockSessionProvider>
-          </CommissionRulesProvider>
+              </CommissionRulesProvider>
+            </TerminalSessionProvider>
+          </MockSessionProvider>
         </ThemeProvider>
       </body>
     </html>

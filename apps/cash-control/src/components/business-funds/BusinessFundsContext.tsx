@@ -18,6 +18,7 @@ import { useCommissionRules } from "@/components/commissions/CommissionRulesCont
 import { useMockSession } from "@/components/session/MockSessionContext";
 import { useShift } from "@/components/shifts/ShiftContext";
 import { getBankLabel } from "@/config/banks";
+import { useTerminalSession } from "@/features/session/TerminalSessionContext";
 import {
   getAdministrativeResources,
   mapV2AdministrativeMovement,
@@ -177,6 +178,7 @@ const BusinessFundsContext = createContext<BusinessFundsContextValue | null>(
 export function BusinessFundsProvider({ children }: { children: ReactNode }) {
   const { getCurrentShift, resetShifts } = useShift();
   const { authenticatedUser, participants } = useMockSession();
+  const terminalSession = useTerminalSession();
 
   const { rules: commissionRules } = useCommissionRules();
   const [cash, setCash] = useState<CashBalance>(() => buildInitialZeroCash());
@@ -239,20 +241,18 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
           const bankAccounts = treasuryRes.data.filter(
             (r) => r.type === "bank_account",
           );
-          if (bankAccounts.length > 0) {
-            setBanks(
-              bankAccounts.map((b) => ({
-                id: b.id,
-                bankName: b.name,
-                accountName: b.code,
-                rawAccountName: b.name,
-                rawAccountLastDigits: b.code.slice(-4),
-                realBalance: b.currentBalancePesos,
-                reservedOperations: [],
-                status: b.isActive ? "available" : "unavailable",
-              })),
-            );
-          }
+          setBanks(
+            bankAccounts.map((b) => ({
+              id: b.id,
+              bankName: b.name,
+              accountName: b.code,
+              rawAccountName: b.name,
+              rawAccountLastDigits: b.code.slice(-4),
+              realBalance: b.currentBalancePesos,
+              reservedOperations: [],
+              status: b.isActive ? "available" : "unavailable",
+            })),
+          );
         }
       } catch (v2Err) {
         console.warn("No se pudieron cargar recursos v2:", v2Err);
@@ -301,9 +301,26 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const authUserId = authenticatedUser?.userId ?? null;
+  const activeBusinessId = terminalSession.businessId ?? null;
+
   useEffect(() => {
-    refreshFinancialData();
-  }, [refreshFinancialData]);
+    if (!authUserId && !activeBusinessId) {
+      setCash(buildInitialZeroCash());
+      setCashReserve({
+        id: "",
+        code: "CASH-RESERVE",
+        name: "Caja 2",
+        balance: 0,
+      });
+      setBanks([]);
+      setMovements([]);
+      setOtherMovements([]);
+      setOperations([]);
+      return;
+    }
+    void refreshFinancialData();
+  }, [authUserId, activeBusinessId, refreshFinancialData]);
 
   const resources = useMemo(
     () => getAdministrativeResources(cash, banks, cashReserve),
@@ -370,6 +387,23 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
       return {
         success: false,
         error: "El recurso de origen y destino deben ser distintos.",
+      };
+    }
+
+    const uuidRe =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (originResourceId && !uuidRe.test(originResourceId)) {
+      return {
+        success: false,
+        error:
+          "Los recursos de tesorería aún están cargando. Espera un momento e intenta de nuevo.",
+      };
+    }
+    if (destinationResourceId && !uuidRe.test(destinationResourceId)) {
+      return {
+        success: false,
+        error:
+          "Los recursos de tesorería aún están cargando. Espera un momento e intenta de nuevo.",
       };
     }
 

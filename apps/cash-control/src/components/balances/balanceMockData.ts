@@ -1,8 +1,8 @@
 import type { BankAccountBalance, CashBalance } from "@/types/balance";
 
 export const cashBalance: CashBalance = {
-  id: "00000000-0000-0000-0000-000000000000",
-  name: "Caja física",
+  id: "",
+  name: "Caja 1",
   physicalBalance: 0,
   lowBalanceThreshold: 3000,
   criticalBalanceThreshold: 1000,

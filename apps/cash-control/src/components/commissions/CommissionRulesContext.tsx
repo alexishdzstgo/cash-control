@@ -10,6 +10,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { useMockSession } from "@/components/session/MockSessionContext";
 import { v2Client } from "@/lib/api-v2/client";
 import type { CommissionRule } from "@/types/commission";
 
@@ -25,6 +26,7 @@ const CommissionRulesContext =
   createContext<CommissionRulesContextValue | null>(null);
 
 export function CommissionRulesProvider({ children }: { children: ReactNode }) {
+  const { authenticatedUser } = useMockSession();
   const [rules, setRules] = useState<CommissionRule[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -49,9 +51,16 @@ export function CommissionRulesProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const authUserId = authenticatedUser?.userId ?? null;
+
   useEffect(() => {
-    refreshRules();
-  }, [refreshRules]);
+    if (!authUserId) {
+      setRules([]);
+      setIsLoading(false);
+      return;
+    }
+    void refreshRules();
+  }, [authUserId, refreshRules]);
 
   return (
     <CommissionRulesContext.Provider

@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
+import { useMockSession } from "@/components/session/MockSessionContext";
 import { v2Client } from "@/lib/api-v2/client";
 import { computeFinancialTotalsFromBalances } from "@/lib/finance";
 import {
@@ -54,6 +55,7 @@ function mergeWithDefaults(
 }
 
 export function FinancialAlertsProvider({ children }: { children: ReactNode }) {
+  const { authenticatedUser } = useMockSession();
   const { cash, banks } = useBusinessFunds();
   const [savedConfig, setSavedConfig] = useState<FinancialAlertConfig | null>(
     null,
@@ -72,7 +74,14 @@ export function FinancialAlertsProvider({ children }: { children: ReactNode }) {
     [savedConfig, defaultConfig],
   );
 
+  const authUserId = authenticatedUser?.userId ?? null;
+
   useEffect(() => {
+    if (!authUserId) {
+      setSavedConfig(null);
+      return;
+    }
+
     let cancelled = false;
 
     async function hydrateAlertSettings() {
@@ -96,7 +105,7 @@ export function FinancialAlertsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authUserId]);
 
   const setConfig = useCallback((nextConfig: FinancialAlertConfig) => {
     setSavedConfig(nextConfig);

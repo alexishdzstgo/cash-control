@@ -10,6 +10,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { useMockSession } from "@/components/session/MockSessionContext";
 import { v2Client } from "@/lib/api-v2/client";
 import type { SettingsState } from "@/types/settings";
 
@@ -53,11 +54,19 @@ type SettingsContextValue = {
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
+  const { authenticatedUser } = useMockSession();
   const [settings, setSettings] = useState<SettingsState>(defaultSettingsState);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
+  const authUserId = authenticatedUser?.userId ?? null;
+
   useEffect(() => {
+    if (!authUserId) {
+      setSettings(defaultSettingsState);
+      return;
+    }
+
     let cancelled = false;
 
     async function hydrateSettings() {
@@ -81,7 +90,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authUserId]);
 
   const saveSettings = useCallback(
     async (

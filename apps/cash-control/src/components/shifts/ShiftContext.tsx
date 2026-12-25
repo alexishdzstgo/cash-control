@@ -69,9 +69,16 @@ export function ShiftProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const authUserId = authenticatedUser?.userId ?? null;
+  const activeBusinessId = terminalSession.businessId ?? null;
+
   useEffect(() => {
-    refreshShifts();
-  }, [refreshShifts]);
+    if (!authUserId && !activeBusinessId) {
+      setStoredShifts([]);
+      return;
+    }
+    void refreshShifts();
+  }, [authUserId, activeBusinessId, refreshShifts]);
 
   const responsible = getShiftResponsible(participants);
 
