@@ -15,9 +15,21 @@
 --   6. Agrega GRANT EXECUTE faltante para cash_control_app en rpc_perform_cut_reconciliation.
 -- ==============================================================================
 
--- 1. Compatibilidad de auth.users en instalaciones PostgreSQL limpias (no-Supabase)
-ALTER TABLE auth.users
-    ADD COLUMN IF NOT EXISTS encrypted_password TEXT;
+-- 1. Compatibilidad de auth.users en instalaciones PostgreSQL limpias (no-Supabase).
+--    En Supabase Cloud `auth.users` pertenece a `supabase_auth_admin` y ya incluye `encrypted_password`.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'auth'
+          AND table_name = 'users'
+          AND column_name = 'encrypted_password'
+    ) THEN
+        ALTER TABLE auth.users ADD COLUMN encrypted_password TEXT;
+    END IF;
+END;
+$$;
 
 -- 2. Permitir actualización de commercial_name en public.businesses para el dueño autenticado
 GRANT UPDATE (commercial_name, updated_at) ON TABLE public.businesses TO authenticated;
