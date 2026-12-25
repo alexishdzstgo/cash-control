@@ -43,13 +43,13 @@ export function AmountField({
     <div className={className}>
       <label
         htmlFor={id}
-        className={`mb-2 block text-sm font-semibold text-slate-700 ${labelClassName}`}
+        className={`mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200 ${labelClassName}`}
       >
         {label}
       </label>
 
       <div className="relative">
-        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm text-slate-500">
+        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm text-slate-500 dark:text-slate-400">
           $
         </span>
 
@@ -80,7 +80,10 @@ export function AmountField({
       </div>
 
       {error && (
-        <p id={`${id}-error`} className="mt-2 text-sm font-medium text-red-600">
+        <p
+          id={`${id}-error`}
+          className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
+        >
           {error}
         </p>
       )}

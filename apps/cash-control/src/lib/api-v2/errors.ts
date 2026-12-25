@@ -77,7 +77,12 @@ const ERROR_MAPPINGS: Record<
   OWNER_EXCLUSIVE: {
     code: "OWNER_EXCLUSIVE",
     userMessage:
-      "Categorías patrimoniales de capital y retiros son exclusivas del dueño.",
+      "Las aportaciones de capital y retiros de utilidades son exclusivas del Dueño o Co-Dueño.",
+  },
+  OPERATOR_NOT_ACTIVE: {
+    code: "OPERATOR_NOT_ACTIVE",
+    userMessage:
+      "Activa tu participación en el turno actual para registrar movimientos de fondos.",
   },
   INVALID_TRANSFER_RESOURCES: {
     code: "INVALID_TRANSFER_RESOURCES",
@@ -95,6 +100,11 @@ const ERROR_MAPPINGS: Record<
   INVALID_AMOUNT: {
     code: "INVALID_AMOUNT",
     userMessage: "El monto debe ser un entero positivo mayor a cero.",
+  },
+  NO_COMMISSION_RULE_FOR_AMOUNT: {
+    code: "NO_COMMISSION_RULE_FOR_AMOUNT",
+    userMessage:
+      "No existe una regla de comisión configurada para este monto. Solicita al dueño agregar el rango correspondiente.",
   },
   SUPERVISOR_REQUIRED_FOR_CORRECTION: {
     code: "SUPERVISOR_REQUIRED_FOR_CORRECTION",
@@ -164,6 +174,119 @@ const ERROR_MAPPINGS: Record<
     userMessage:
       "El monto a resolver supera el saldo no resuelto de la incidencia.",
   },
+  BANK_HAS_HISTORY: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Esta cuenta bancaria ya tiene saldo, movimientos o cortes registrados y no puede eliminarse por auditoría. Puedes desactivarla en su lugar.",
+  },
+  SHIFT_OPEN_BLOCK: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Un banco no puede ser desactivado mientras exista un turno abierto.",
+  },
+  RESOURCE_UNDER_AUDIT: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "No se puede modificar el estado de una cuenta mientras está bajo auditoría de corte.",
+  },
+  LINKED_OPERATION_REQUIRED: {
+    code: "VALIDATION_ERROR",
+    userMessage: "Debes seleccionar la operación que explica esta incidencia.",
+  },
+  LINKED_OPERATION_NOT_FOUND: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "No se encontró el asiento contable de la operación seleccionada.",
+  },
+  DIRECTION_MISMATCH: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "El tipo de resolución elegido no corresponde a la dirección (faltante/sobrante) de esta incidencia.",
+  },
+  EMAIL_ALREADY_IN_USE: {
+    code: "VALIDATION_ERROR",
+    userMessage: "Ese correo electrónico ya está registrado en el sistema.",
+  },
+  CANNOT_MODIFY_OWNER: {
+    code: "FORBIDDEN_BUSINESS_ACCESS",
+    userMessage: "Solo el Dueño titular puede modificar su propio perfil.",
+  },
+  OWNER_CANNOT_BE_SUSPENDED: {
+    code: "VALIDATION_ERROR",
+    userMessage: "El Dueño titular no puede ser suspendido ni desactivado.",
+  },
+  MEMBER_IS_SHIFT_RESPONSIBLE: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Este usuario es el responsable del turno abierto; debe transferir el turno o cerrar corte antes de suspenderlo.",
+  },
+  MEMBER_NOT_FOUND: {
+    code: "VALIDATION_ERROR",
+    userMessage: "El usuario especificado no existe en esta empresa.",
+  },
+  DUPLICATE_BANK_REFERENCE: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Ya existe otro retiro registrado con esta referencia bancaria en el banco seleccionado.",
+  },
+  OPERATION_NOT_PENDING: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Este retiro ya fue entregado o ya no se encuentra en estado pendiente.",
+  },
+  COMMISSION_RANGE_OVERLAP: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "El rango de montos se traslapa con otra regla de comisión activa.",
+  },
+  COMMISSION_RULE_NOT_FOUND: {
+    code: "VALIDATION_ERROR",
+    userMessage: "La regla de comisión indicada no existe.",
+  },
+  RULE_HAS_HISTORY: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Esta regla de comisión ya fue aplicada en operaciones y no puede modificarse ni eliminarse por auditoría.",
+  },
+  IDEMPOTENCY_KEY_REQUIRED: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "No se generó la clave de idempotencia del corte. Intenta confirmar nuevamente.",
+  },
+  chk_treasury_resources_cash_non_negative: {
+    code: "INSUFFICIENT_FUNDS",
+    userMessage:
+      "El ajuste contable dejaría la caja física con saldo negativo, lo cual no está permitido para efectivo.",
+  },
+  chk_cut_cash_counts_difference_consistency: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Inconsistencia interna al calcular la diferencia de efectivo del corte. Recarga la página e inténtalo de nuevo.",
+  },
+  chk_bank_audits_difference_consistency: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Inconsistencia interna al calcular la diferencia bancaria del corte. Recarga la página e inténtalo de nuevo.",
+  },
+  uq_cut_cash_counts_cut_resource: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Se envió la caja física duplicada dentro del mismo corte. Recarga la página e inténtalo de nuevo.",
+  },
+  uq_bank_audits_cut_resource: {
+    code: "VALIDATION_ERROR",
+    userMessage:
+      "Se envió una cuenta bancaria duplicada dentro del mismo corte. Recarga la página e inténtalo de nuevo.",
+  },
+  SHIFT_CLOSE_FAILED: {
+    code: "SHIFT_CLOSE_FAILED",
+    userMessage:
+      "El corte se registró, pero no se pudo actualizar el cierre del turno en base de datos.",
+  },
+  VALIDATION_ERROR: {
+    code: "VALIDATION_ERROR",
+    userMessage: "Los datos enviados no son válidos.",
+  },
 };
 
 /**
@@ -183,10 +306,26 @@ export function normalizeV2Error(error: unknown): V2ApiError {
   // Buscar coincidencia con prefijos de error SQL conocidos (ej. 'INVALID_OPERATOR_PIN: ...')
   for (const [key, mapping] of Object.entries(ERROR_MAPPINGS)) {
     if (rawMessage.includes(key)) {
+      const prefixToken = `${key}:`;
+      const idx = rawMessage.indexOf(prefixToken);
+      const specificDetail =
+        idx >= 0 ? rawMessage.slice(idx + prefixToken.length).trim() : "";
+
+      const preserveSpecificDetail =
+        key === "VALIDATION_ERROR" ||
+        key === "BANK_HAS_HISTORY" ||
+        key === "INSUFFICIENT_FUNDS" ||
+        key === "RESOURCE_NOT_FOUND" ||
+        key === "RESOURCE_INACTIVE" ||
+        key === "SHIFT_CLOSE_FAILED";
+
       return {
         ok: false,
         code: mapping.code,
-        message: mapping.userMessage,
+        message:
+          specificDetail && preserveSpecificDetail
+            ? specificDetail
+            : mapping.userMessage,
         details: { raw: rawMessage },
       };
     }

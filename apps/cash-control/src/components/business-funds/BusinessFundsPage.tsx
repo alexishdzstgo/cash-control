@@ -1,7 +1,6 @@
 "use client";
 
-import { Eye, Pencil, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMockSession } from "@/components/session/MockSessionContext";
 import { AmountField } from "@/components/shared/AmountField";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -9,19 +8,28 @@ import { ModalShell } from "@/components/shared/ModalShell";
 import { useNotification } from "@/components/shared/NotificationProvider";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { useShift } from "@/components/shifts/ShiftContext";
+import { IconBadge, KpiStatCard, SurfaceCard } from "@/components/system";
 import {
-  ADMINISTRATIVE_CORRECTION_FUNDS_ERROR,
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowLeftRight,
+  ArrowUpFromLine,
+  Eye,
+  ListChecks,
+  Plus,
+  ShieldCheck,
+  SystemIcons,
+} from "@/components/system/icons";
+import { useTerminalSession } from "@/features/session/TerminalSessionContext";
+import {
   centsToPesos,
   filterAdministrativeMovements,
   getAdministrativeMovementsSummary,
-  getMovementTypeLabel,
+  getV2CategoryAccountingHint,
+  getV2CategoryLabel,
   parseCurrencyToCents,
-  previewAdministrativeCorrection,
 } from "@/lib/administrativeMovements";
-import {
-  type CorrectionActor,
-  canCorrectRecord,
-} from "@/lib/correctionPermissions";
+import type { AdministrativeMovementCategory } from "@/lib/api-v2/types";
 import { formatCurrency, formatDateTime } from "@/lib/formatters";
 import {
   focusFirstInvalidField,
@@ -30,26 +38,34 @@ import {
 import type {
   AdministrativeMovement,
   AdministrativeMovementFilters,
-  AdministrativeMovementType,
   AdministrativeResource,
 } from "@/types/administrativeMovement";
 import { AdministrativeMovementDetailsModal } from "./AdministrativeMovementDetailsModal";
 import { useBusinessFunds } from "./BusinessFundsContext";
 
+type CreatableV2Category =
+  | "funding_in"
+  | "expense_out"
+  | "transfer_internal"
+  | "owner_capital_injection"
+  | "owner_drawing_withdrawal";
+
 type FormState = {
-  mode: "create" | "edit";
-  movementId?: string;
-  movementType: AdministrativeMovementType | "";
-  resourceId: string;
+  category: CreatableV2Category;
+  originResourceId: string;
+  destinationResourceId: string;
   amount: string;
   reasonMode: "" | "preset" | "custom";
   explanation: string;
-  editReason: string;
 };
 
 type FormErrors = Partial<
   Record<
-    "movementType" | "resourceId" | "amount" | "explanation" | "editReason",
+    | "category"
+    | "originResourceId"
+    | "destinationResourceId"
+    | "amount"
+    | "explanation",
     string
   >
 >;
@@ -57,23 +73,112 @@ type FormErrors = Partial<
 const defaultFilters: AdministrativeMovementFilters = {
   search: "",
   movementType: "all",
+  v2Category: "all",
   resourceId: "all",
   userName: "all",
   date: "",
 };
 
 const movementFormFieldOrder = [
-  "movementType",
-  "resourceId",
+  "category",
+  "originResourceId",
+  "destinationResourceId",
   "amount",
   "explanation",
-  "editReason",
 ] as const;
+
+const CATEGORY_OPTIONS: {
+  value: CreatableV2Category;
+  label: string;
+  shortDesc: string;
+  ownerOnly: boolean;
+  needsOrigin: boolean;
+  needsDestination: boolean;
+  presets: string[];
+}[] = [
+  {
+    value: "funding_in",
+    label: "Fondeo",
+    shortDesc: "Entrada para operar",
+    ownerOnly: false,
+    needsOrigin: false,
+    needsDestination: true,
+    presets: [
+      "Refuerzo de caja para operar",
+      "Fondeo de cuenta bancaria",
+      "Cambio / morralla para caja",
+    ],
+  },
+  {
+    value: "expense_out",
+    label: "Gasto operativo",
+    shortDesc: "Resta en Ganancias",
+    ownerOnly: false,
+    needsOrigin: true,
+    needsDestination: false,
+    presets: [
+      "Pago de servicios (luz, agua, internet)",
+      "Papelería e insumos del negocio",
+      "Renta o mantenimiento",
+      "Pago a proveedor",
+    ],
+  },
+  {
+    value: "transfer_internal",
+    label: "Traslado interno",
+    shortDesc: "Caja 1 ↔ Caja 2 ↔ Bancos",
+    ownerOnly: false,
+    needsOrigin: true,
+    needsDestination: true,
+    presets: [
+      "Traspaso entre Caja 1 y Caja 2",
+      "Traspaso de Caja 2 a banco",
+      "Depósito de efectivo de caja a banco",
+      "Retiro de banco para surtir caja",
+      "Traspaso entre cuentas bancarias",
+    ],
+  },
+  {
+    value: "owner_capital_injection",
+    label: "Aportación de capital",
+    shortDesc: "Inyección del dueño",
+    ownerOnly: true,
+    needsOrigin: false,
+    needsDestination: true,
+    presets: [
+      "Aportación de capital del dueño",
+      "Capital adicional de trabajo",
+    ],
+  },
+  {
+    value: "owner_drawing_withdrawal",
+    label: "Retiro del dueño",
+    shortDesc: "Utilidades / resguardo",
+    ownerOnly: true,
+    needsOrigin: true,
+    needsDestination: false,
+    presets: [
+      "Retiro de ganancias del día",
+      "Retiro personal del dueño",
+      "Resguardo de efectivo fuera de caja",
+    ],
+  },
+];
+
+function getCategoryMeta(category: CreatableV2Category) {
+  return (
+    CATEGORY_OPTIONS.find((item) => item.value === category) ??
+    CATEGORY_OPTIONS[0]
+  );
+}
 
 export function BusinessFundsPage() {
   const { authenticatedUser, getActiveParticipation } = useMockSession();
-  const { movements, resources, registerMovement, correctMovement } =
-    useBusinessFunds();
+  const terminalSession = useTerminalSession();
+  const { movements, resources, registerMovement } = useBusinessFunds();
+  const { currentShift } = useShift();
+  const { showSuccess } = useNotification();
+
   const [filters, setFilters] =
     useState<AdministrativeMovementFilters>(defaultFilters);
   const [form, setForm] = useState<FormState | null>(null);
@@ -81,30 +186,83 @@ export function BusinessFundsPage() {
   const [confirming, setConfirming] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formErrors, setFormErrors] = useState<FormErrors>({});
-  const { showSuccess } = useNotification();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const prefillAppliedRef = useRef(false);
 
   const isOwner = authenticatedUser?.systemRole === "owner";
   const isEmployee = authenticatedUser?.systemRole === "employee";
   const activeParticipation = authenticatedUser
     ? getActiveParticipation(authenticatedUser.userId)
     : undefined;
-  const { currentShift } = useShift();
+
+  const hasOpenShift =
+    terminalSession.hasOpenShift || currentShift?.status === "open";
+  const isPostCutOwnerMode = !hasOpenShift && isOwner;
   const canCreateMovement =
-    currentShift?.status === "open" &&
-    (isOwner || Boolean(activeParticipation));
-  const correctionActor: CorrectionActor = {
-    actorUserId: authenticatedUser?.userId ?? "",
-    actorUserName: authenticatedUser?.userName ?? "Usuario no disponible",
-    actorSystemRole: authenticatedUser?.systemRole,
-    actorHasActiveParticipation: Boolean(activeParticipation),
-  };
-  const canCorrectMovement = (movement: AdministrativeMovement) =>
-    Boolean(
-      currentShift?.status === "open" &&
-      movement.shiftId === currentShift.id &&
-      canCorrectRecord(movement, correctionActor),
-    );
+    (hasOpenShift && (isOwner || Boolean(activeParticipation))) ||
+    isPostCutOwnerMode;
+
+  useEffect(() => {
+    if (
+      prefillAppliedRef.current ||
+      !isOwner ||
+      !canCreateMovement ||
+      resources.length === 0 ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("action") !== "owner_drawing_withdrawal") {
+      return;
+    }
+
+    prefillAppliedRef.current = true;
+
+    const rawAmount = params.get("amount");
+    const parsedAmount = rawAmount ? Number(rawAmount) : NaN;
+    const prefilledAmount =
+      Number.isFinite(parsedAmount) && parsedAmount > 0
+        ? parsedAmount.toFixed(2)
+        : "";
+    const shiftFolio = params.get("shift")?.trim() ?? "";
+
+    const defaultCash1 =
+      resources.find(
+        (r) => r.type === "cash" && !r.name.toLowerCase().includes("caja 2"),
+      ) ?? resources.find((r) => r.type === "cash");
+
+    setFormError(null);
+    setFormErrors({});
+    setConfirming(false);
+    setIsSubmitting(false);
+    setForm({
+      category: "owner_drawing_withdrawal",
+      originResourceId: defaultCash1?.id ?? "",
+      destinationResourceId: "",
+      amount: prefilledAmount,
+      reasonMode: shiftFolio ? "custom" : "preset",
+      explanation: shiftFolio
+        ? `Retiro de ganancias del turno ${shiftFolio}`
+        : "Retiro de ganancias del día",
+    });
+
+    window.history.replaceState({}, "", window.location.pathname);
+  }, [canCreateMovement, isOwner, resources]);
+
+  const availableCategories = useMemo(
+    () =>
+      CATEGORY_OPTIONS.filter((opt) => {
+        if (!isOwner && opt.ownerOnly) return false;
+        if (!hasOpenShift) {
+          return opt.ownerOnly;
+        }
+        return true;
+      }),
+    [hasOpenShift, isOwner],
+  );
+
   const summary = useMemo(
     () => getAdministrativeMovementsSummary(movements),
     [movements],
@@ -113,65 +271,62 @@ export function BusinessFundsPage() {
     () => filterAdministrativeMovements(movements, filters),
     [movements, filters],
   );
-  const latestMovement = movements[0] ?? null;
-  const users = Array.from(
-    new Set(movements.map((movement) => movement.createdByUserName)),
+  const users = useMemo(
+    () =>
+      Array.from(
+        new Set(movements.map((movement) => movement.createdByUserName)),
+      ),
+    [movements],
   );
-  const selectedResource = form
-    ? resources.find((resource) => resource.id === form.resourceId)
+
+  const activeCategoryMeta = form ? getCategoryMeta(form.category) : null;
+  const originResource = form?.originResourceId
+    ? resources.find((r) => r.id === form.originResourceId)
+    : undefined;
+  const destinationResource = form?.destinationResourceId
+    ? resources.find((r) => r.id === form.destinationResourceId)
     : undefined;
   const amountCents = form ? parseCurrencyToCents(form.amount) : null;
-  const originalMovement = movements.find(
-    (movement) => movement.id === form?.movementId,
-  );
-  const correctionPreview =
-    form?.mode === "edit" &&
-      originalMovement &&
-      amountCents !== null &&
-      isAdministrativeMovementType(form.movementType)
-      ? previewAdministrativeCorrection({
-        resources,
-        original: originalMovement,
-        corrected: {
-          resourceId: form.resourceId,
-          movementType: form.movementType,
-          amountCents,
-        },
-      })
-      : [];
-  const previewBalanceAfterCents =
-    form?.mode === "edit"
-      ? (correctionPreview.find((item) => item.resourceId === form.resourceId)
-        ?.availableAfterCents ?? null)
-      : selectedResource &&
-        form &&
-        isAdministrativeMovementType(form.movementType) &&
-        amountCents !== null
-        ? selectedResource.availableCents +
-        (form.movementType === "income" ? amountCents : -amountCents)
-        : null;
-  const correctionDescription = correctionPreview
-    .map(
-      (item) =>
-        `${item.resourceName}: impacto de la corrección: ${formatCents(item.deltaCents)}. Saldo disponible después de corregir: ${formatCents(item.availableAfterCents)}.`,
-    )
-    .join(" ");
-  const confirmationDescription =
-    form?.mode === "edit"
-      ? correctionDescription
-      : form &&
-        selectedResource &&
-        isAdministrativeMovementType(form.movementType) &&
-        amountCents !== null &&
-        previewBalanceAfterCents !== null
-        ? getMovementConfirmationDescription({
-          movementType: form.movementType,
-          resource: selectedResource,
-          amountCents,
-          explanation: form.explanation,
-          balanceAfterCents: previewBalanceAfterCents,
-        })
-        : "";
+
+  const originBalanceAfterCents =
+    originResource && amountCents !== null
+      ? originResource.availableCents - amountCents
+      : null;
+  const destinationBalanceAfterCents =
+    destinationResource && amountCents !== null
+      ? destinationResource.availableCents + amountCents
+      : null;
+
+  const confirmationDescription = useMemo(() => {
+    if (!form || !activeCategoryMeta || amountCents === null) return "";
+    const amountLabel = formatCents(amountCents);
+    const reasonText = form.explanation.trim()
+      ? ` Motivo: ${form.explanation.trim()}.`
+      : "";
+
+    if (form.category === "transfer_internal") {
+      return `Se trasladarán ${amountLabel} desde ${originResource?.name ?? "origen"} hacia ${destinationResource?.name ?? "destino"}.${reasonText} Saldos disponibles resultantes: ${originResource?.name ?? "Origen"} ${originBalanceAfterCents !== null ? formatCents(originBalanceAfterCents) : "—"} · ${destinationResource?.name ?? "Destino"} ${destinationBalanceAfterCents !== null ? formatCents(destinationBalanceAfterCents) : "—"}.`;
+    }
+
+    if (activeCategoryMeta.needsDestination && destinationResource) {
+      return `Se registrará "${activeCategoryMeta.label}" por ${amountLabel} hacia ${destinationResource.name}.${reasonText} Saldo disponible después: ${destinationBalanceAfterCents !== null ? formatCents(destinationBalanceAfterCents) : "—"}.`;
+    }
+
+    if (activeCategoryMeta.needsOrigin && originResource) {
+      return `Se registrará "${activeCategoryMeta.label}" por ${amountLabel} desde ${originResource.name}.${reasonText} Saldo disponible después: ${originBalanceAfterCents !== null ? formatCents(originBalanceAfterCents) : "—"}.`;
+    }
+
+    return "";
+  }, [
+    form,
+    activeCategoryMeta,
+    amountCents,
+    originResource,
+    destinationResource,
+    originBalanceAfterCents,
+    destinationBalanceAfterCents,
+  ]);
+
   if (!authenticatedUser) {
     return null;
   }
@@ -179,7 +334,9 @@ export function BusinessFundsPage() {
   function openCreateForm() {
     if (!canCreateMovement) {
       setFormError(
-        "Inicia un turno y activa tu participación para registrar movimientos de fondos.",
+        !hasOpenShift
+          ? "Inicia un turno para registrar movimientos de fondos."
+          : "Activa tu participación para registrar movimientos de fondos.",
       );
       return;
     }
@@ -189,48 +346,23 @@ export function BusinessFundsPage() {
     setConfirming(false);
     setIsSubmitting(false);
     setForm({
-      mode: "create",
-      movementType: "income",
-      resourceId: "",
+      category: hasOpenShift ? "funding_in" : "owner_drawing_withdrawal",
+      originResourceId: "",
+      destinationResourceId: "",
       amount: "",
       reasonMode: "",
       explanation: "",
-      editReason: "",
-    });
-  }
-
-  function openEditForm(movement: AdministrativeMovement) {
-    if (!canCorrectMovement(movement)) {
-      return;
-    }
-
-    setFormError(null);
-    setFormErrors({});
-    setConfirming(false);
-    setIsSubmitting(false);
-    setForm({
-      mode: "edit",
-      movementId: movement.id,
-      movementType: movement.movementType,
-      resourceId: movement.resourceId,
-      amount: String(centsToPesos(movement.amountCents)),
-      reasonMode: isDefaultMovementReason(
-        movement.movementType,
-        movement.explanation,
-      )
-        ? "preset"
-        : "custom",
-      explanation: movement.explanation ?? "",
-      editReason: "",
     });
   }
 
   function requestConfirm() {
-    if (!form) return;
+    if (!form || !activeCategoryMeta) return;
 
     const validation = validateForm({
       form,
-      selectedResource,
+      meta: activeCategoryMeta,
+      originResource,
+      destinationResource,
       amountCents,
       canCreateMovement,
     });
@@ -251,101 +383,68 @@ export function BusinessFundsPage() {
       });
       return;
     }
-    if (
-      form.mode === "edit" &&
-      correctionPreview.some(
-        (item) =>
-          !Number.isFinite(item.availableAfterCents) ||
-          item.availableAfterCents < 0 ||
-          item.realBalanceAfterCents < 0,
-      )
-    ) {
-      setFormError(ADMINISTRATIVE_CORRECTION_FUNDS_ERROR);
-      return;
-    }
 
     setConfirming(true);
   }
 
   async function submitMovement() {
     if (
-      currentShift?.status !== "open" ||
+      !canCreateMovement ||
       isSubmitting ||
       !form ||
-      !selectedResource ||
-      !isAdministrativeMovementType(form.movementType) ||
+      !activeCategoryMeta ||
       !authenticatedUser
     ) {
       return;
     }
 
     const parsedAmountCents = parseCurrencyToCents(form.amount);
-    if (parsedAmountCents === null) {
-      const errors: FormErrors = { amount: "Ingresa un monto valido." };
-      setFormErrors(errors);
-      setFormError(null);
-      setConfirming(false);
-      focusFirstInvalidField({
-        errors,
-        fieldOrder: movementFormFieldOrder,
-      });
-      return;
-    }
-    if (
-      form.mode === "edit" &&
-      (!originalMovement || !canCorrectMovement(originalMovement))
-    ) {
-      setFormError("No tienes permiso para corregir este movimiento.");
+    if (parsedAmountCents === null || parsedAmountCents <= 0) {
+      setFormErrors({ amount: "Ingresa un monto válido mayor a cero." });
       setConfirming(false);
       return;
     }
 
     setIsSubmitting(true);
-    const actor = {
-      userId: authenticatedUser.userId,
-      userName: authenticatedUser.userName,
-    };
-    const result =
-      form.mode === "create"
-        ? await registerMovement({
-          movementType: form.movementType,
-          resourceId: form.resourceId,
-          amountCents: parsedAmountCents,
-          explanation: form.explanation,
-          createdByUserId: actor.userId,
-          createdByUserName: actor.userName,
-        })
-        : await correctMovement({
-          movementId: form.movementId ?? "",
-          movementType: form.movementType,
-          resourceId: form.resourceId,
-          amountCents: parsedAmountCents,
-          explanation: form.explanation,
-          editReason: form.editReason,
-          ...correctionActor,
-        });
+    const result = await registerMovement({
+      v2Category: form.category,
+      originResourceId: activeCategoryMeta.needsOrigin
+        ? form.originResourceId
+        : null,
+      destinationResourceId: activeCategoryMeta.needsDestination
+        ? form.destinationResourceId
+        : null,
+      amountCents: parsedAmountCents,
+      explanation: form.explanation,
+      createdByUserId: authenticatedUser.userId,
+      createdByUserName: authenticatedUser.userName,
+      businessId: terminalSession.businessId || undefined,
+      workstationId: terminalSession.workstationId || undefined,
+      sessionToken: terminalSession.sessionToken,
+    });
 
     if (!result.success) {
       setFormError(
-        form.mode === "create" && result.error?.includes("fondos disponibles")
-          ? "El recurso seleccionado no tiene fondos suficientes."
-          : (result.error ?? "No fue posible registrar el movimiento."),
+        result.error ??
+          "No fue posible registrar el movimiento en el libro mayor.",
       );
       setConfirming(false);
       setIsSubmitting(false);
       return;
     }
 
+    if (terminalSession.businessId && terminalSession.workstationId) {
+      await terminalSession.refreshStatus(
+        terminalSession.businessId,
+        terminalSession.workstationId,
+      );
+    }
     setForm(null);
     setConfirming(false);
     setFormError(null);
     setFormErrors({});
     setIsSubmitting(false);
-    showSuccess(
-      form.mode === "create"
-        ? "Movimiento registrado correctamente."
-        : "Movimiento corregido correctamente.",
-    );
+    showSuccess("Movimiento registrado correctamente.");
   }
 
   return (
@@ -354,8 +453,8 @@ export function BusinessFundsPage() {
         title="Fondos del negocio"
         description={
           isEmployee
-            ? "Registra entradas o salidas de dinero que no corresponden a depositos o retiros de clientes."
-            : "Registra los ingresos y retiros internos realizados con fondos del negocio."
+            ? "Registra fondeos, gastos operativos y traslados internos de dinero entre Caja 1, Caja 2 y bancos."
+            : "Control contable de fondeos, gastos operativos, traslados internos, aportaciones de capital y retiros del dueño."
         }
         action={
           <div className="flex flex-col items-start gap-2 lg:items-end">
@@ -366,11 +465,21 @@ export function BusinessFundsPage() {
               disabled={!canCreateMovement}
             >
               <Plus className="h-4 w-4" />
-              Nuevo movimiento
+              {isPostCutOwnerMode
+                ? "Retiro del dueño / Capital"
+                : "Nuevo movimiento"}
             </button>
+            {isPostCutOwnerMode && (
+              <p className="max-w-xs text-xs font-medium text-blue-700 dark:text-sky-300">
+                Turno cerrado: puedes registrar{" "}
+                <strong>Retiro del dueño</strong> o{" "}
+                <strong>Aportación de capital</strong> antes del siguiente
+                turno.
+              </p>
+            )}
             {!canCreateMovement && (
-              <p className="max-w-xs text-sm font-medium text-amber-700">
-                {!currentShift
+              <p className="max-w-xs text-sm font-medium text-amber-700 dark:text-amber-300">
+                {!hasOpenShift
                   ? "Inicia un turno para registrar movimientos de fondos."
                   : "Activa tu participación para registrar movimientos de fondos."}
               </p>
@@ -381,94 +490,77 @@ export function BusinessFundsPage() {
 
       <div className="space-y-6">
         {isOwner && (
-          <>
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <SummaryCard
-                label="Ingresos de hoy"
-                value={summary.incomeTodayCents}
-              />
-              <SummaryCard
-                label="Retiros de hoy"
-                value={summary.withdrawalTodayCents}
-              />
-              <SummaryCard
-                label="Balance neto administrativo"
-                value={summary.netTodayCents}
-              />
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p className="text-sm font-medium text-slate-500">
-                  Movimientos hoy
-                </p>
-                <p className="mt-2 text-3xl font-bold text-slate-950">
-                  {summary.movementsToday}
-                </p>
-              </div>
-            </section>
-
-            {latestMovement && (
-              <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h2 className="text-lg font-semibold text-slate-950">
-                  Ultimo movimiento
-                </h2>
-                <div className="mt-4 grid gap-3 md:grid-cols-5">
-                  <Info
-                    label="Tipo"
-                    value={getMovementTypeLabel(latestMovement.movementType)}
-                  />
-                  <Info label="Recurso" value={latestMovement.resourceName} />
-                  <Info
-                    label="Monto"
-                    value={formatCents(latestMovement.amountCents)}
-                  />
-                  <Info
-                    label="Realizado por"
-                    value={latestMovement.createdByUserName}
-                  />
-                  <Info
-                    label="Fecha"
-                    value={formatDateTime(latestMovement.createdAt)}
-                  />
-                </div>
-                {latestMovement.explanation && (
-                  <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
-                    "{latestMovement.explanation}"
-                  </p>
-                )}
-              </section>
-            )}
-          </>
+          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <KpiStatCard
+              label="Entradas y fondeos hoy"
+              value={formatCents(summary.incomeTodayCents)}
+              meta="Fondeos y aportaciones de capital"
+              icon={ArrowDownToLine}
+              tone="mint"
+            />
+            <KpiStatCard
+              label="Salidas y retiros hoy"
+              value={formatCents(summary.withdrawalTodayCents)}
+              meta={
+                summary.expensesTodayCents > 0
+                  ? `Incluye ${formatCents(summary.expensesTodayCents)} en gastos operativos`
+                  : "Gastos operativos y retiros del dueño"
+              }
+              icon={ArrowUpFromLine}
+              tone="rose"
+            />
+            <KpiStatCard
+              label="Traslados internos hoy"
+              value={formatCents(summary.transfersTodayCents)}
+              meta="Caja 1 ↔ Caja 2 ↔ Bancos (neutro)"
+              icon={ArrowLeftRight}
+              tone="blue"
+            />
+            <KpiStatCard
+              label="Movimientos hoy"
+              value={String(summary.movementsToday)}
+              meta={`Balance neto: ${formatCents(summary.netTodayCents)}`}
+              metaTone={summary.netTodayCents >= 0 ? "mint" : "rose"}
+              icon={ListChecks}
+              tone="violet"
+            />
+          </section>
         )}
 
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <section className="cc-surface-card p-4">
           <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
             <input
               className="field-input"
-              placeholder="Buscar por motivo, recurso o usuario"
+              placeholder="Buscar por folio, motivo, recurso o usuario"
               value={filters.search}
               onChange={(event) =>
                 setFilters({ ...filters, search: event.target.value })
               }
             />
             <Select
-              value={filters.movementType}
-              onChange={(movementType) =>
+              value={filters.v2Category ?? "all"}
+              onChange={(v2Category) =>
                 setFilters({
                   ...filters,
-                  movementType:
-                    movementType as AdministrativeMovementFilters["movementType"],
+                  v2Category:
+                    v2Category as AdministrativeMovementFilters["v2Category"],
                 })
               }
               options={[
-                ["all", "Tipo"],
-                ["income", "Ingreso"],
-                ["withdrawal", "Retiro"],
+                ["all", "Todas las categorías"],
+                ["funding_in", "Fondeo"],
+                ["expense_out", "Gasto operativo"],
+                ["transfer_internal", "Traslado interno"],
+                ["owner_capital_injection", "Aportación de capital"],
+                ["owner_drawing_withdrawal", "Retiro del dueño"],
+                ["reconciliation_adjustment", "Ajuste de conciliación"],
               ]}
             />
             <Select
               value={filters.resourceId}
               onChange={(resourceId) => setFilters({ ...filters, resourceId })}
               options={[
-                ["all", "Recurso"],
+                ["all", "Todos los recursos"],
                 ...resources.map(
                   (resource) => [resource.id, resource.name] as const,
                 ),
@@ -493,70 +585,87 @@ export function BusinessFundsPage() {
           </div>
         </section>
 
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <SurfaceCard
+          title="Movimientos de fondos"
+          subtitle={`${filteredMovements.length} ${filteredMovements.length === 1 ? "movimiento encontrado" : "movimientos encontrados"}`}
+          icon={SystemIcons.fundsTransfer}
+          iconTone="blue"
+          noPadding
+        >
           <div className="hidden overflow-x-auto lg:block">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-100 bg-slate-50 text-xs uppercase text-slate-500">
+              <thead className="border-b border-slate-100 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-700/70 dark:bg-slate-900/60 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Fecha y hora</th>
-                  <th className="px-4 py-3">Tipo</th>
+                  <th className="px-4 py-3">Categoría</th>
                   <th className="px-4 py-3">Recurso</th>
                   <th className="px-4 py-3">Monto</th>
                   <th className="px-4 py-3">Realizado por</th>
                   <th className="px-4 py-3">Motivo</th>
-                  <th className="px-4 py-3">Estado</th>
-                  <th className="px-4 py-3 text-right">Acciones</th>
+                  <th className="px-4 py-3 text-right">Detalle</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70">
                 {filteredMovements.map((movement) => (
                   <MovementRow
                     key={movement.id}
                     movement={movement}
-                    canEdit={canCorrectMovement(movement)}
                     onView={() => setDetail(movement)}
-                    onEdit={() => openEditForm(movement)}
                   />
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="divide-y divide-slate-100 lg:hidden">
+          <div className="divide-y divide-slate-100 dark:divide-slate-700/70 lg:hidden">
             {filteredMovements.map((movement) => (
               <div key={movement.id} className="p-4">
                 <MovementCard
                   movement={movement}
-                  canEdit={canCorrectMovement(movement)}
                   onView={() => setDetail(movement)}
-                  onEdit={() => openEditForm(movement)}
                 />
               </div>
             ))}
           </div>
           {filteredMovements.length === 0 && (
-            <p className="p-8 text-center text-sm text-slate-500">
+            <p className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
               No se encontraron movimientos de fondos con los filtros
               seleccionados.
             </p>
           )}
-        </section>
+        </SurfaceCard>
 
-        <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
-          Los movimientos de fondos son internos: no se contabilizan
-          automaticamente como ganancia, deposito de cliente, retiro de cliente
-          ni comision.
-        </p>
+        <div className="cc-panel-inset flex items-start gap-3 rounded-xl border-dashed px-4 py-3 text-sm text-slate-600 dark:text-slate-300">
+          <IconBadge icon={ShieldCheck} tone="blue" size="xs" />
+          <p>
+            <strong className="font-semibold text-slate-800 dark:text-white">
+              Contabilidad inmutable:{" "}
+            </strong>
+            Los{" "}
+            <strong className="font-medium text-slate-900 dark:text-white">
+              Gastos operativos
+            </strong>{" "}
+            descuentan automáticamente de la utilidad en{" "}
+            <em>Ganancias y reportes</em>. Los fondeos, traslados internos,
+            aportaciones de capital y retiros del dueño ajustan tu liquidez sin
+            alterar la ganancia del día. Por auditoría contable, los movimientos
+            no se editan; si requieres corregir un monto, registra un
+            contra-movimiento.
+          </p>
+        </div>
       </div>
 
-      {form && !confirming && (
-        <MovementForm
+      {form && !confirming && activeCategoryMeta && (
+        <MovementFormModal
           form={form}
+          meta={activeCategoryMeta}
+          availableCategories={availableCategories}
           formError={formError}
           formErrors={formErrors}
           resources={resources}
-          selectedResource={selectedResource}
-          correctionDescription={correctionDescription}
-          balanceAfterCents={previewBalanceAfterCents}
+          originResource={originResource}
+          destinationResource={destinationResource}
+          originBalanceAfterCents={originBalanceAfterCents}
+          destinationBalanceAfterCents={destinationBalanceAfterCents}
           onChange={(updates) =>
             setForm((current) => {
               setFormError(null);
@@ -570,25 +679,21 @@ export function BusinessFundsPage() {
       )}
 
       <ConfirmDialog
-        isOpen={confirming && Boolean(form && selectedResource)}
+        isOpen={confirming && Boolean(form && activeCategoryMeta)}
         title={
-          form?.mode === "edit"
-            ? "Confirmar corrección"
-            : form?.movementType === "income"
-              ? "Registrar ingreso"
-              : "Registrar retiro"
+          activeCategoryMeta
+            ? `Confirmar ${activeCategoryMeta.label.toLowerCase()}`
+            : "Confirmar movimiento"
         }
         description={confirmationDescription}
-        confirmLabel={
-          form?.mode === "edit" ? "Guardar corrección" : "Registrar movimiento"
-        }
+        confirmLabel="Registrar movimiento"
         cancelLabel="Cancelar"
         onConfirm={submitMovement}
         onCancel={() => {
           setConfirming(false);
           setIsSubmitting(false);
         }}
-        isConfirmDisabled={isSubmitting || currentShift?.status !== "open"}
+        isConfirmDisabled={isSubmitting || !canCreateMovement}
       />
 
       <AdministrativeMovementDetailsModal
@@ -601,54 +706,68 @@ export function BusinessFundsPage() {
 
 function validateForm({
   form,
-  selectedResource,
+  meta,
+  originResource,
+  destinationResource,
   amountCents,
   canCreateMovement,
 }: {
   form: FormState;
-  selectedResource: AdministrativeResource | undefined;
+  meta: (typeof CATEGORY_OPTIONS)[number];
+  originResource: AdministrativeResource | undefined;
+  destinationResource: AdministrativeResource | undefined;
   amountCents: number | null;
   canCreateMovement: boolean;
 }): { isValid: boolean; errors: FormErrors; formError: string | null } {
   const errors: FormErrors = {};
   let formError: string | null = null;
 
-  if (form.mode === "create" && !canCreateMovement) {
+  if (!canCreateMovement) {
     formError =
       "Inicia un turno y activa tu participación para registrar movimientos de fondos.";
   }
-  if (!isAdministrativeMovementType(form.movementType)) {
-    errors.movementType = "Selecciona el tipo de movimiento.";
+
+  if (meta.needsOrigin && !originResource) {
+    errors.originResourceId = "Selecciona el recurso de origen.";
   }
-  if (!selectedResource) {
-    errors.resourceId = "Selecciona el recurso.";
+
+  if (meta.needsDestination && !destinationResource) {
+    errors.destinationResourceId = "Selecciona el recurso de destino.";
   }
+
+  if (
+    form.category === "transfer_internal" &&
+    originResource &&
+    destinationResource &&
+    originResource.id === destinationResource.id
+  ) {
+    errors.destinationResourceId =
+      "El recurso de destino debe ser distinto al de origen.";
+  }
+
   if (form.amount.trim() === "") {
     errors.amount = "El monto es obligatorio.";
   } else if (amountCents === null) {
-    errors.amount = "Ingresa un monto valido.";
+    errors.amount = "Ingresa un monto válido.";
   } else if (amountCents <= 0) {
     errors.amount = "El monto debe ser mayor que cero.";
   }
+
+  if (
+    meta.needsOrigin &&
+    originResource &&
+    amountCents !== null &&
+    amountCents > originResource.availableCents
+  ) {
+    errors.amount = `Fondos insuficientes en ${originResource.name} (disponible: ${formatCents(originResource.availableCents)}).`;
+  }
+
   if (form.reasonMode === "") {
     errors.explanation = "Selecciona un motivo.";
   } else if (form.reasonMode === "custom" && !form.explanation.trim()) {
-    errors.explanation = "Este campo es obligatorio.";
+    errors.explanation = "Escribe el motivo del movimiento.";
   } else if (!form.explanation.trim()) {
     errors.explanation = "Selecciona un motivo.";
-  }
-  if (form.mode === "edit" && !form.editReason.trim()) {
-    errors.editReason = "El motivo de correccion es obligatorio.";
-  }
-  if (
-    selectedResource &&
-    amountCents !== null &&
-    isAdministrativeMovementType(form.movementType) &&
-    form.movementType === "withdrawal" &&
-    form.mode === "create" &&
-    amountCents > selectedResource.availableCents
-  ) {
-    errors.amount = "El recurso seleccionado no tiene fondos suficientes.";
   }
 
   return {
@@ -658,59 +777,71 @@ function validateForm({
   };
 }
 
-function SummaryCard({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <p className="text-sm font-medium text-slate-500">{label}</p>
-      <p className="mt-2 text-2xl font-bold text-slate-950">
-        {formatCents(value)}
-      </p>
-    </div>
-  );
-}
-
 function MovementRow({
   movement,
-  canEdit,
   onView,
-  onEdit,
 }: {
   movement: AdministrativeMovement;
-  canEdit: boolean;
   onView: () => void;
-  onEdit: () => void;
 }) {
+  const isTransfer = movement.v2Category === "transfer_internal";
+  const isIncome = movement.movementType === "income";
+
   return (
-    <tr>
-      <td className="px-4 py-4 text-slate-600">
-        {formatDateTime(movement.createdAt)}
+    <tr className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/60">
+      <td className="px-4 py-4 text-slate-600 dark:text-slate-300">
+        <div>{formatDateTime(movement.createdAt)}</div>
+        {movement.folio && (
+          <div className="mt-0.5 font-mono text-[11px] text-slate-400 dark:text-slate-500">
+            {movement.folio}
+          </div>
+        )}
       </td>
       <td className="px-4 py-4">
-        <MovementTypeBadge type={movement.movementType} />
+        <CategoryBadge
+          category={movement.v2Category}
+          fallbackType={movement.movementType}
+        />
       </td>
-      <td className="px-4 py-4 font-semibold text-slate-900">
-        {movement.resourceName}
+      <td className="px-4 py-4 font-semibold text-slate-900 dark:text-white">
+        {isTransfer ? (
+          <span className="inline-flex items-center gap-1.5">
+            <ArrowLeftRight className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+            {movement.resourceName}
+          </span>
+        ) : (
+          movement.resourceName
+        )}
       </td>
-      <td className="px-4 py-4 font-semibold tabular-nums">
+      <td
+        className={`px-4 py-4 font-bold tabular-nums ${
+          isTransfer
+            ? "text-sky-700 dark:text-sky-400"
+            : isIncome
+              ? "text-emerald-700 dark:text-emerald-400"
+              : "text-rose-700 dark:text-rose-400"
+        }`}
+      >
+        {isTransfer ? "" : isIncome ? "+" : "-"}
         {formatCents(movement.amountCents)}
       </td>
-      <td className="px-4 py-4 text-slate-600">{movement.createdByUserName}</td>
-      <td className="max-w-xs truncate px-4 py-4 text-slate-600">
+      <td className="px-4 py-4 text-slate-600 dark:text-slate-300">
+        {movement.createdByUserName}
+      </td>
+      <td className="max-w-xs truncate px-4 py-4 text-slate-600 dark:text-slate-300">
         {movement.explanation ?? "Sin motivo"}
       </td>
       <td className="px-4 py-4">
-        <StatusBadge movement={movement} />
-      </td>
-      <td className="px-4 py-4">
-        <div className="flex justify-end gap-2">
-          <IconButton label="Ver detalle" onClick={onView}>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            aria-label="Ver detalle"
+            title="Ver detalle"
+            onClick={onView}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
+          >
             <Eye className="h-4 w-4" />
-          </IconButton>
-          {canEdit && (
-            <IconButton label="Corregir" onClick={onEdit}>
-              <Pencil className="h-4 w-4" />
-            </IconButton>
-          )}
+          </button>
         </div>
       </td>
     </tr>
@@ -719,412 +850,411 @@ function MovementRow({
 
 function MovementCard({
   movement,
-  canEdit,
   onView,
-  onEdit,
 }: {
   movement: AdministrativeMovement;
-  canEdit: boolean;
   onView: () => void;
-  onEdit: () => void;
 }) {
+  const isTransfer = movement.v2Category === "transfer_internal";
+  const isIncome = movement.movementType === "income";
+
   return (
     <div>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <MovementTypeBadge type={movement.movementType} />
-          <p className="mt-2 font-semibold text-slate-950">
+          <CategoryBadge
+            category={movement.v2Category}
+            fallbackType={movement.movementType}
+          />
+          <p className="mt-2 font-semibold text-slate-950 dark:text-white">
             {movement.resourceName}
           </p>
-          <p className="text-sm text-slate-500">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             {formatDateTime(movement.createdAt)}
+            {movement.folio ? ` · ${movement.folio}` : ""}
           </p>
         </div>
-        <p className="font-bold text-slate-950">
+        <p
+          className={`font-bold tabular-nums ${
+            isTransfer
+              ? "text-sky-700 dark:text-sky-400"
+              : isIncome
+                ? "text-emerald-700 dark:text-emerald-400"
+                : "text-rose-700 dark:text-rose-400"
+          }`}
+        >
+          {isTransfer ? "" : isIncome ? "+" : "-"}
           {formatCents(movement.amountCents)}
         </p>
       </div>
-      <p className="mt-3 text-sm text-slate-600">
+      <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
         {movement.explanation ?? "Sin motivo"}
       </p>
-      <p className="mt-2 text-sm text-slate-500">
-        Realizado por:{" "}
-        <span className="font-semibold text-slate-700">
-          {movement.createdByUserName}
-        </span>
-      </p>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <StatusBadge movement={movement} />
-        <div className="flex gap-2">
-          <IconButton label="Ver detalle" onClick={onView}>
-            <Eye className="h-4 w-4" />
-          </IconButton>
-          {canEdit && (
-            <IconButton label="Corregir" onClick={onEdit}>
-              <Pencil className="h-4 w-4" />
-            </IconButton>
-          )}
-        </div>
+      <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <span>Realizado por: {movement.createdByUserName}</span>
+        <button
+          type="button"
+          className="font-semibold text-blue-600 underline dark:text-sky-400"
+          onClick={onView}
+        >
+          Ver detalle
+        </button>
       </div>
     </div>
   );
 }
 
-function MovementForm({
+function MovementFormModal({
   form,
+  meta,
+  availableCategories,
   formError,
   formErrors,
   resources,
-  selectedResource,
-  balanceAfterCents,
-  correctionDescription,
+  originResource,
+  destinationResource,
+  originBalanceAfterCents,
+  destinationBalanceAfterCents,
   onChange,
   onClose,
   onSubmit,
 }: {
   form: FormState;
+  meta: (typeof CATEGORY_OPTIONS)[number];
+  availableCategories: typeof CATEGORY_OPTIONS;
   formError: string | null;
   formErrors: FormErrors;
   resources: AdministrativeResource[];
-  selectedResource: AdministrativeResource | undefined;
-  balanceAfterCents: number | null;
-  correctionDescription: string;
+  originResource: AdministrativeResource | undefined;
+  destinationResource: AdministrativeResource | undefined;
+  originBalanceAfterCents: number | null;
+  destinationBalanceAfterCents: number | null;
   onChange: (updates: Partial<FormState>) => void;
   onClose: () => void;
   onSubmit: () => void;
 }) {
-  const resourceBalanceAfterIsNegative =
-    balanceAfterCents !== null && balanceAfterCents < 0;
-  const title =
-    form.mode === "create"
-      ? "Nuevo movimiento de fondos"
-      : "Corregir movimiento de fondos";
+  const destinationOptions =
+    form.category === "transfer_internal" && form.originResourceId
+      ? resources.filter((r) => r.id !== form.originResourceId)
+      : resources;
 
   return (
     <ModalShell
-      title={title}
-      description="Registra una entrada o salida de dinero del negocio."
+      title="Nuevo movimiento de fondos"
+      description="Registra entradas, gastos operativos, traslados internos o movimientos patrimoniales del negocio."
       onClose={onClose}
       maxWidth="lg"
-      zIndex="high"
-      bodyClassName="space-y-4"
       footer={
-        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>
             Cancelar
           </button>
           <button type="button" className="btn-primary" onClick={onSubmit}>
-            {form.mode === "edit"
-              ? "Guardar corrección"
-              : "Registrar movimiento"}
+            Continuar
           </button>
         </div>
       }
     >
-      <fieldset>
-        <legend className="cc-form-label mb-2 block text-sm font-semibold">
-          Tipo de movimiento
-          <RequiredMark />
-        </legend>
-        <div
-          className="grid grid-cols-2 gap-2"
-          aria-invalid={formErrors.movementType ? true : undefined}
-          aria-describedby={
-            formErrors.movementType ? "business-funds-type-error" : undefined
-          }
-          {...getValidationFieldProps("movementType")}
-        >
-          {(["income", "withdrawal"] as const).map((type) => {
-            const isSelected = form.movementType === type;
+      <div className="space-y-4">
+        {formError && (
+          <div className="cc-panel-inset flex items-center gap-2.5 rounded-xl border-rose-200 px-3.5 py-2.5 text-sm text-rose-700 dark:border-rose-500/40 dark:text-rose-300">
+            <IconBadge icon={AlertTriangle} tone="rose" size="xs" />
+            <span>{formError}</span>
+          </div>
+        )}
 
-            return (
-              <button
-                key={type}
-                type="button"
-                aria-pressed={isSelected}
-                className={`min-h-11 cursor-pointer rounded-lg border px-3 py-2.5 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:ring-offset-2 ${isSelected
-                  ? "cc-segmented-option-selected"
-                  : "cc-segmented-option-unselected"
+        <div>
+          <span className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
+            Categoría del movimiento
+          </span>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {availableCategories.map((option) => {
+              const selected = form.category === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      category: option.value,
+                      originResourceId: "",
+                      destinationResourceId: "",
+                      reasonMode: "",
+                      explanation: "",
+                    })
+                  }
+                  className={`rounded-xl border px-3 py-2.5 text-left transition ${
+                    selected
+                      ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                      : "cc-panel-inset text-slate-800 hover:border-slate-300 dark:text-slate-100 dark:hover:border-slate-600"
                   }`}
-                onClick={() =>
-                  onChange({
-                    movementType: type,
-                    reasonMode: "",
-                    explanation: "",
-                  })
-                }
-              >
-                {getMovementTypeLabel(type)}
-              </button>
-            );
-          })}
-        </div>
-        {formErrors.movementType && (
-          <FieldError
-            id="business-funds-type-error"
-            message={formErrors.movementType}
-          />
-        )}
-      </fieldset>
-
-      <label className="block">
-        <span className="cc-form-label mb-2 block text-sm font-semibold">
-          Recurso
-          <RequiredMark />
-        </span>
-        <select
-          className="field-input"
-          value={form.resourceId}
-          onChange={(event) => onChange({ resourceId: event.target.value })}
-          aria-invalid={formErrors.resourceId ? true : undefined}
-          aria-describedby={
-            formErrors.resourceId ? "business-funds-resource-error" : undefined
-          }
-          {...getValidationFieldProps("resourceId")}
-        >
-          <option value="">Selecciona un recurso</option>
-          {resources.map((resource) => (
-            <option key={resource.id} value={resource.id}>
-              {resource.name}
-            </option>
-          ))}
-        </select>
-        {formErrors.resourceId && (
-          <FieldError
-            id="business-funds-resource-error"
-            message={formErrors.resourceId}
-          />
-        )}
-      </label>
-
-      <div {...getValidationFieldProps("amount")}>
-        <AmountField
-          id="business-funds-amount"
-          value={form.amount}
-          onChange={(amount) => onChange({ amount })}
-          label="Monto"
-          placeholder="0.00"
-          required
-          min={0}
-          step={0.01}
-          error={formErrors.amount}
-          labelClassName="cc-form-label"
-        />
-      </div>
-
-      <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2">
-        <ModalFinancialInfo
-          label="Disponible actual"
-          value={
-            selectedResource
-              ? formatCents(selectedResource.availableCents)
-              : "Selecciona un recurso"
-          }
-        />
-        <ModalFinancialInfo
-          label={
-            form.mode === "edit"
-              ? "Saldo después de corregir"
-              : "Despues del movimiento"
-          }
-          value={
-            balanceAfterCents === null
-              ? "Pendiente"
-              : formatCents(balanceAfterCents)
-          }
-        />
-        {form.mode === "edit" && (
-          <p className="sm:col-span-2 text-sm">{correctionDescription}</p>
-        )}
-        {resourceBalanceAfterIsNegative && (
-          <p className="sm:col-span-2 text-sm font-semibold text-red-700">
-            El recurso seleccionado no tiene fondos suficientes.
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">
+                      {option.label}
+                    </span>
+                    {option.ownerOnly && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                          selected
+                            ? "bg-white/20 text-white"
+                            : "bg-indigo-50 text-indigo-700 dark:bg-violet-500/20 dark:text-violet-300"
+                        }`}
+                      >
+                        Dueño
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`mt-0.5 text-xs ${
+                      selected
+                        ? "text-blue-100"
+                        : "text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    {option.shortDesc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+          <p
+            className={`cc-panel-inset mt-2 rounded-lg px-3 py-2 text-xs ${
+              form.category === "expense_out"
+                ? "border-amber-200 text-amber-900 dark:border-amber-500/35 dark:text-amber-300"
+                : "text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {getV2CategoryAccountingHint(form.category)}
           </p>
-        )}
-      </div>
+        </div>
 
-      <fieldset>
-        <legend className="cc-form-label mb-2 block text-sm font-semibold">
-          Motivo del movimiento
-          <RequiredMark />
-        </legend>
         <div
-          className="grid grid-cols-2 gap-2"
-          aria-invalid={formErrors.explanation ? true : undefined}
-          aria-describedby={
-            formErrors.explanation
-              ? "business-funds-explanation-error"
-              : undefined
-          }
-          {...getValidationFieldProps("explanation")}
+          className={`grid gap-3 ${
+            meta.needsOrigin && meta.needsDestination ? "sm:grid-cols-2" : ""
+          }`}
         >
-          {getReasonOptions(form.movementType).map((option) => {
-            const isSelected = form.reasonMode === option.value;
-
-            return (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={isSelected}
-                className={`min-h-11 cursor-pointer rounded-lg border px-3 py-2.5 text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 focus-visible:ring-offset-2 ${isSelected
-                  ? "cc-segmented-option-selected"
-                  : "cc-segmented-option-unselected"
-                  }`}
-                onClick={() =>
+          {meta.needsOrigin && (
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+              {meta.needsDestination
+                ? "Recurso origen (sale dinero)"
+                : "Recurso de donde sale el dinero"}
+              <select
+                className="field-input mt-1.5"
+                value={form.originResourceId}
+                {...getValidationFieldProps("originResourceId")}
+                onChange={(event) => {
+                  const nextOrigin = event.target.value;
                   onChange({
-                    reasonMode: option.value,
-                    explanation:
-                      option.value === "preset"
-                        ? getDefaultMovementReason(form.movementType)
-                        : "",
-                  })
+                    originResourceId: nextOrigin,
+                    destinationResourceId:
+                      form.destinationResourceId === nextOrigin
+                        ? ""
+                        : form.destinationResourceId,
+                  });
+                }}
+              >
+                <option value="">Selecciona un recurso</option>
+                {resources.map((resource) => (
+                  <option key={resource.id} value={resource.id}>
+                    {resource.name} (Disp:{" "}
+                    {formatCents(resource.availableCents)})
+                  </option>
+                ))}
+              </select>
+              {formErrors.originResourceId && (
+                <FieldError message={formErrors.originResourceId} />
+              )}
+            </label>
+          )}
+
+          {meta.needsDestination && (
+            <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+              {meta.needsOrigin
+                ? "Recurso destino (entra dinero)"
+                : "Recurso al que entra el dinero"}
+              <select
+                className="field-input mt-1.5"
+                value={form.destinationResourceId}
+                {...getValidationFieldProps("destinationResourceId")}
+                onChange={(event) =>
+                  onChange({ destinationResourceId: event.target.value })
                 }
               >
-                {option.label}
-              </button>
-            );
-          })}
+                <option value="">Selecciona un recurso</option>
+                {destinationOptions.map((resource) => (
+                  <option key={resource.id} value={resource.id}>
+                    {resource.name} (Disp:{" "}
+                    {formatCents(resource.availableCents)})
+                  </option>
+                ))}
+              </select>
+              {formErrors.destinationResourceId && (
+                <FieldError message={formErrors.destinationResourceId} />
+              )}
+            </label>
+          )}
         </div>
-        {form.reasonMode === "custom" && (
-          <textarea
-            id="business-funds-explanation"
-            className="field-input mt-3 resize-none"
-            rows={3}
-            value={form.explanation}
-            placeholder="Describe brevemente por que aumenta o disminuye este saldo"
-            onChange={(event) => onChange({ explanation: event.target.value })}
-            aria-invalid={formErrors.explanation ? true : undefined}
-            aria-describedby={
-              formErrors.explanation
-                ? "business-funds-explanation-error"
-                : undefined
-            }
-            {...getValidationFieldProps("explanation")}
-          />
-        )}
-        {formErrors.explanation ? (
-          <FieldError
-            id="business-funds-explanation-error"
-            message={formErrors.explanation}
-          />
-        ) : (
-          <span className="mt-2 block text-sm text-slate-600">
-            Este texto queda visible para auditoria y consultas futuras.
-          </span>
-        )}
-      </fieldset>
 
-      {form.mode === "edit" && (
-        <label className="block">
-          <span className="cc-form-label mb-2 block text-sm font-semibold">
-            Motivo de correccion
-            <RequiredMark />
-          </span>
-          <textarea
-            className="field-input resize-none"
-            rows={3}
-            value={form.editReason}
-            onChange={(event) => onChange({ editReason: event.target.value })}
-            aria-invalid={formErrors.editReason ? true : undefined}
-            aria-describedby={
-              formErrors.editReason
-                ? "business-funds-edit-reason-error"
-                : undefined
-            }
-            {...getValidationFieldProps("editReason")}
+        <div {...getValidationFieldProps("amount")}>
+          <AmountField
+            id="business-funds-amount"
+            label="Monto"
+            value={form.amount}
+            onChange={(amount) => onChange({ amount })}
+            placeholder="0.00"
+            error={formErrors.amount}
           />
-          {formErrors.editReason && (
-            <FieldError
-              id="business-funds-edit-reason-error"
-              message={formErrors.editReason}
+        </div>
+
+        {(originResource || destinationResource) && (
+          <div className="cc-panel-inset space-y-2 rounded-xl p-3 text-xs text-slate-600 dark:text-slate-300">
+            {originResource && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-slate-800 dark:text-white">
+                    {originResource.name}
+                  </strong>{" "}
+                  (actual: {formatCents(originResource.availableCents)})
+                </span>
+                {originBalanceAfterCents !== null && (
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      originBalanceAfterCents < 0
+                        ? "text-rose-700 dark:text-rose-400"
+                        : "text-slate-900 dark:text-white"
+                    }`}
+                  >
+                    Después: {formatCents(originBalanceAfterCents)}
+                  </span>
+                )}
+              </div>
+            )}
+            {destinationResource && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-slate-800 dark:text-white">
+                    {destinationResource.name}
+                  </strong>{" "}
+                  (actual: {formatCents(destinationResource.availableCents)})
+                </span>
+                {destinationBalanceAfterCents !== null && (
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    Después: {formatCents(destinationBalanceAfterCents)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div>
+          <span className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+            Motivo
+          </span>
+          <div
+            className="mt-2 flex flex-wrap gap-2"
+            data-validation-field="explanation"
+          >
+            {meta.presets.map((preset) => {
+              const selected =
+                form.reasonMode === "preset" && form.explanation === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() =>
+                    onChange({ reasonMode: "preset", explanation: preset })
+                  }
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                    selected
+                      ? "border-blue-600 bg-blue-600 text-white"
+                      : "cc-panel-inset text-slate-700 hover:border-slate-300 dark:text-slate-200 dark:hover:border-slate-600"
+                  }`}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  reasonMode: "custom",
+                  explanation:
+                    form.reasonMode === "custom" ? form.explanation : "",
+                })
+              }
+              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                form.reasonMode === "custom"
+                  ? "border-blue-600 bg-blue-600 text-white"
+                  : "cc-panel-inset text-slate-700 hover:border-slate-300 dark:text-slate-200 dark:hover:border-slate-600"
+              }`}
+            >
+              Otro motivo
+            </button>
+          </div>
+
+          {form.reasonMode === "custom" && (
+            <textarea
+              id="business-funds-explanation"
+              rows={2}
+              className="field-input mt-2"
+              placeholder="Describe brevemente el motivo de este movimiento..."
+              value={form.explanation}
+              onChange={(event) =>
+                onChange({ explanation: event.target.value })
+              }
             />
           )}
-        </label>
-      )}
-      {formError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-          {formError}
+          {formErrors.explanation && (
+            <FieldError message={formErrors.explanation} />
+          )}
         </div>
-      )}
+      </div>
     </ModalShell>
   );
 }
 
-function MovementTypeBadge({ type }: { type: AdministrativeMovementType }) {
+function CategoryBadge({
+  category,
+  fallbackType,
+}: {
+  category?: AdministrativeMovementCategory;
+  fallbackType?: "income" | "withdrawal";
+}) {
+  const label = getV2CategoryLabel(category, fallbackType);
+  let style =
+    "bg-slate-100 text-slate-700 dark:bg-slate-700/60 dark:text-slate-200";
+
+  if (category === "funding_in" || category === "owner_capital_injection") {
+    style =
+      "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30";
+  } else if (category === "expense_out") {
+    style =
+      "bg-amber-50 text-amber-800 ring-1 ring-amber-200/70 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30";
+  } else if (category === "owner_drawing_withdrawal") {
+    style =
+      "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30";
+  } else if (category === "transfer_internal") {
+    style =
+      "bg-sky-50 text-sky-700 ring-1 ring-sky-200/70 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30";
+  } else if (category === "reconciliation_adjustment") {
+    style =
+      "bg-purple-50 text-purple-700 ring-1 ring-purple-200/70 dark:bg-purple-500/15 dark:text-purple-300 dark:ring-purple-500/30";
+  } else if (fallbackType === "income") {
+    style =
+      "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300";
+  } else if (fallbackType === "withdrawal") {
+    style = "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300";
+  }
+
   return (
     <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${type === "income"
-        ? "bg-[#EFF6FF] text-[#2563EB]"
-        : "bg-slate-100 text-slate-700"
-        }`}
+      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${style}`}
     >
-      {getMovementTypeLabel(type)}
+      {label}
     </span>
-  );
-}
-
-function StatusBadge({ movement }: { movement: AdministrativeMovement }) {
-  return (
-    <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${movement.status === "corrected"
-        ? "bg-amber-50 text-amber-700"
-        : "bg-slate-100 text-slate-700"
-        }`}
-    >
-      {movement.status === "corrected" ? "Corregido" : "Registrado"}
-    </span>
-  );
-}
-
-function IconButton({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      onClick={onClick}
-      className="btn-icon"
-    >
-      {children}
-    </button>
-  );
-}
-
-function ModalFinancialInfo({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-      <p className="cc-financial-info-label text-xs font-semibold uppercase tracking-wide">
-        {label}
-      </p>
-      <p className="cc-financial-info-value mt-1 break-words text-sm font-bold">
-        {value}
-      </p>
-    </div>
-  );
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-      <p className="text-xs font-semibold uppercase text-slate-500">{label}</p>
-      <p className="mt-1 break-words text-sm font-semibold text-slate-900">
-        {value}
-      </p>
-    </div>
   );
 }
 
@@ -1152,78 +1282,14 @@ function Select({
   );
 }
 
-function RequiredMark() {
-  return <span className="ml-1 text-red-500">*</span>;
-}
-
-function FieldError({ id, message }: { id?: string; message: string }) {
+function FieldError({ message }: { message: string }) {
   return (
-    <p id={id} className="mt-2 text-sm font-medium text-red-600">
+    <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
       {message}
     </p>
   );
 }
 
-function getMovementConfirmationDescription({
-  movementType,
-  resource,
-  amountCents,
-  explanation,
-  balanceAfterCents,
-}: {
-  movementType: AdministrativeMovementType;
-  resource: AdministrativeResource;
-  amountCents: number;
-  explanation: string;
-  balanceAfterCents: number;
-}): string {
-  const currentBalanceLabel =
-    resource.type === "cash" ? "Disponible actualmente" : "Saldo actual";
-  const reservedDetail =
-    resource.type === "cash" && resource.reservedCents > 0
-      ? ` Hay ${formatCents(resource.reservedCents)} separados para retiros pendientes.`
-      : "";
-
-  return `${getMovementTypeLabel(movementType)} en ${resource.name}. Monto: ${formatCents(amountCents)}. Motivo: ${explanation.trim()}. ${currentBalanceLabel}: ${formatCents(resource.availableCents)}. Saldo despues: ${formatCents(balanceAfterCents)}.${reservedDetail}`;
-}
-
-function getDefaultMovementReason(
-  movementType: FormState["movementType"],
-): string {
-  return movementType === "withdrawal"
-    ? "Retiro de fondos"
-    : "Fondeo del negocio";
-}
-
-function isDefaultMovementReason(
-  movementType: AdministrativeMovementType,
-  explanation?: string,
-): boolean {
-  return explanation === getDefaultMovementReason(movementType);
-}
-
-function getReasonOptions(movementType: FormState["movementType"]): Array<{
-  value: Exclude<FormState["reasonMode"], "">;
-  label: string;
-}> {
-  return [
-    {
-      value: "preset",
-      label: getDefaultMovementReason(movementType),
-    },
-    {
-      value: "custom",
-      label: "Otro",
-    },
-  ];
-}
-
 function formatCents(value: number): string {
   return formatCurrency(centsToPesos(value));
-}
-
-function isAdministrativeMovementType(
-  value: FormState["movementType"],
-): value is AdministrativeMovementType {
-  return value === "income" || value === "withdrawal";
 }

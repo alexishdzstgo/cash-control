@@ -81,23 +81,46 @@ export function buildShiftClosing(
 ):
   | { closing: ShiftClosing; error?: never }
   | { closing?: never; error: string } {
-  const amounts = [
+  // Los saldos esperados pueden llegar a ser negativos en cuentas bancarias (sobregiro/descuadre);
+  // únicamente se exige que sean números finitos.
+  const expectedAmounts = [
     input.expectedCashPhysical,
-    input.countedCashPhysical,
     input.expectedReservedCash,
-    input.countedReservedCash,
-    ...input.banks.flatMap((bank) => [
-      bank.expectedBalance,
-      bank.countedBalance,
-    ]),
+    ...input.banks.map((bank) => bank.expectedBalance),
   ];
+  if (expectedAmounts.some((amount) => !Number.isFinite(amount))) {
+    return {
+      error:
+        "Uno o más saldos esperados del sistema no son numéricos válidos. Recarga la página e inténtalo de nuevo.",
+    };
+  }
+
+  // Los saldos contados/capturados físicamente deben ser finitos y mayores o iguales a cero.
   if (
-    amounts.some((amount) => !Number.isFinite(amount) || amount < 0) ||
-    input.countedReservedCash > input.countedCashPhysical
+    !Number.isFinite(input.countedCashPhysical) ||
+    input.countedCashPhysical < 0 ||
+    !Number.isFinite(input.countedReservedCash) ||
+    input.countedReservedCash < 0
   ) {
     return {
       error:
-        "Captura importes válidos. El apartado es parte del efectivo físico contado.",
+        "El efectivo físico contado y el dinero apartado deben ser importes válidos mayores o iguales a $0.00.",
+    };
+  }
+
+  const invalidBank = input.banks.find(
+    (bank) => !Number.isFinite(bank.countedBalance) || bank.countedBalance < 0,
+  );
+  if (invalidBank) {
+    return {
+      error: `El saldo contado para "${invalidBank.bankName}" no es válido; debe ser un importe mayor o igual a $0.00.`,
+    };
+  }
+
+  if (input.countedReservedCash > input.countedCashPhysical) {
+    return {
+      error:
+        "El efectivo apartado en sobres no puede ser mayor que el total de efectivo físico contado, ya que el apartado forma parte del efectivo en caja.",
     };
   }
   if (
@@ -184,18 +207,30 @@ export function validateShiftOpening(input: {
     )
   )
     return "Los saldos iniciales tienen una estructura inválida.";
-  const amounts = [
-    cash.physicalBalance,
-    ...cash.reservedOperations.map((reserve) => reserve.amount),
+  if (!Number.isFinite(cash.physicalBalance) || cash.physicalBalance < 0)
+    return "El saldo inicial de caja física debe ser un importe finito mayor o igual a $0.00.";
 
-    ...banks.flatMap((bank) => [
-      bank.realBalance,
-      ...bank.reservedOperations.map((reserve) => reserve.amount),
-    ]),
-  ];
+  const invalidCashReserve = cash.reservedOperations.find(
+    (reserve) => !Number.isFinite(reserve.amount) || reserve.amount < 0,
+  );
+  if (invalidCashReserve)
+    return "Los retiros pendientes apartados en caja deben tener importes finitos mayores o iguales a $0.00.";
 
-  if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0))
-    return "Los saldos iniciales y las reservas deben ser importes finitos no negativos.";
+  // En V2 las cuentas bancarias permiten saldos negativos (sobregiro/desfase),
+  // por lo que solo se exige que el saldo inicial sea finito para no bloquear la apertura del turno.
+  const invalidBankBalance = banks.find(
+    (bank) => !Number.isFinite(bank.realBalance),
+  );
+  if (invalidBankBalance)
+    return `El saldo inicial del banco "${invalidBankBalance.bankName}" no es un número válido.`;
+
+  const invalidBankReserve = banks.find((bank) =>
+    bank.reservedOperations.some(
+      (reserve) => !Number.isFinite(reserve.amount) || reserve.amount < 0,
+    ),
+  );
+  if (invalidBankReserve)
+    return `Las reservas pendientes del banco "${invalidBankReserve.bankName}" deben tener importes finitos mayores o iguales a $0.00.`;
 
   const reserved = cash.reservedOperations.reduce(
     (sum, reserve) => sum + reserve.amount,

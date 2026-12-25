@@ -52,6 +52,7 @@ export function RemoveParticipantDialog({
     <ModalShell
       title="Retirar participante"
       description={participant.name}
+      headerTone="rose"
       onClose={onClose}
       maxWidth="md"
       footer={
@@ -65,17 +66,21 @@ export function RemoveParticipantDialog({
         </div>
       }
     >
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <p className="text-sm text-slate-600">
-          Retirar a{" "}
-          <span className="font-medium text-slate-900">{participant.name}</span>{" "}
+      <div className="cc-panel-inset rounded-xl p-4">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          ¿Retirar a{" "}
+          <span className="font-medium text-slate-900 dark:text-slate-100">
+            {participant.name}
+          </span>{" "}
           del turno?
         </p>
-        <p className="mt-2 text-sm text-slate-500">
-          Ya no podra registrar nuevas operaciones en este turno, pero su
-          actividad anterior permanecera visible.
+        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+          Ya no podrá registrar nuevas operaciones en este turno, pero su
+          actividad anterior permanecerá visible.
         </p>
-        {error && <p className="mt-3 text-xs text-red-600">{error}</p>}
+        {error && (
+          <p className="mt-3 text-xs text-red-600 dark:text-red-400">{error}</p>
+        )}
       </div>
     </ModalShell>
   );

@@ -5,7 +5,7 @@ import type {
 } from "@/types/receipt";
 
 export const initialBusinessIdentity: ReceiptBusinessIdentity = {
-  businessName: "PAPELERÍA ADONAI",
+  businessName: "",
   phone: "",
   address: "",
 };

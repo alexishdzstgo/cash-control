@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
 import { TransferResponsibilityModal } from "@/components/participation/TransferResponsibilityModal";
@@ -7,7 +8,11 @@ import { useResponsibilityTransfer } from "@/components/participation/useRespons
 import { useMockSession } from "@/components/session/MockSessionContext";
 import { useNotification } from "@/components/shared/NotificationProvider";
 import { PageHeader } from "@/components/shared/PageHeader";
-import type { Participant, RegisteredUser } from "@/components/workstation/types";
+import { IconBadge, SurfaceCard, SystemIcons } from "@/components/system";
+import type {
+  Participant,
+  RegisteredUser,
+} from "@/components/workstation/types";
 import { getShiftActivity, getShiftActivitySummary } from "@/lib/shiftActivity";
 import type { ShiftParticipant, ShiftViewModel } from "@/types/shift";
 import { ActiveShiftCard } from "./ActiveShiftCard";
@@ -39,7 +44,7 @@ const systemRoleToShiftRole = (role: string): "owner" | "employee" => {
 function participantToShiftParticipant(
   p: Participant,
   getUserAvatar: (userId: string) => ShiftParticipant["avatar"],
-  registeredUsers: RegisteredUser[]
+  registeredUsers: RegisteredUser[],
 ): ShiftParticipant {
   return {
     id: p.id,
@@ -47,7 +52,7 @@ function participantToShiftParticipant(
     name: p.userName,
     systemRole: systemRoleToShiftRole(
       registeredUsers.find((u) => u.userId === p.userId)?.systemRole ??
-      "employee",
+        "employee",
     ),
     shiftRole:
       p.participationType === "responsible" ? "shift_responsible" : "operator",
@@ -66,7 +71,10 @@ function participantToShiftParticipant(
  * Determines which registered users are available to be added as participants.
  * A user is available if they do NOT have an active participation in the context.
  */
-function getAvailableUsers(contextParticipants: Participant[], registeredUsers: RegisteredUser[]) {
+function getAvailableUsers(
+  contextParticipants: Participant[],
+  registeredUsers: RegisteredUser[],
+) {
   const activeUserIds = new Set(
     contextParticipants
       .filter((p) => p.status === "active")
@@ -83,6 +91,7 @@ function getAvailableUsers(contextParticipants: Participant[], registeredUsers: 
 }
 
 export function ShiftsPage() {
+  const router = useRouter();
   const useShiftContextPayload = useShift();
   const { showSuccess } = useNotification();
   const { currentShift, shifts, canStartShift } = useShiftContextPayload;
@@ -106,6 +115,7 @@ export function ShiftsPage() {
     useState<ShiftParticipant | null>(null);
 
   const {
+    authenticatedUser,
     getUserAvatar,
     participants: contextParticipants,
     addParticipant,
@@ -114,29 +124,10 @@ export function ShiftsPage() {
     canRemoveParticipant,
     isCurrentUserResponsible,
     getContextResponsibleUserId,
-    transferResponsibility,
+    lockSession,
     refreshSessionData,
     registeredUsers,
   } = useMockSession();
-  const {
-    transferSummary,
-    showTransferModal,
-    selectedTransferUser,
-    transferPin,
-    transferError,
-    isEnding,
-    openTransfer,
-    closeTransfer,
-    handlePinChange,
-    handleTransferConfirm,
-  } = useResponsibilityTransfer(contextParticipants, async () => {
-    showSuccess("La responsabilidad del turno ha sido transferida correctamente.");
-
-    // Immediately pull the fresh participation data natively from Supabase
-    await refreshSessionData();
-    // Re-synchronize the Shift context as well so shift.responsibleUserId binds to the new user seamlessly
-    await useShiftContextPayload.refreshShifts();
-  });
 
   // ── Context-derived values (single source of truth) ──
 
@@ -145,10 +136,64 @@ export function ShiftsPage() {
     [contextParticipants],
   );
 
+  const eligibleTransferUsers = useMemo(
+    () =>
+      activeContextParticipants
+        .filter((p) => p.userId !== authenticatedUser?.userId)
+        .map((p) => ({
+          userId: p.userId,
+          userName: p.userName,
+        })),
+    [activeContextParticipants, authenticatedUser?.userId],
+  );
+
+  const {
+    transferSummary,
+    showTransferModal,
+    selectedTransferUser,
+    transferPin,
+    transferError,
+    endMyParticipation,
+    isEnding,
+    openTransfer,
+    closeTransfer,
+    selectUser,
+    clearSelectedUser,
+    handlePinChange,
+    handleEndMyParticipationChange,
+    handleTransferConfirm,
+  } = useResponsibilityTransfer(
+    eligibleTransferUsers,
+    async () => {
+      await refreshSessionData();
+      await useShiftContextPayload.refreshShifts();
+    },
+    async ({ newResponsible, endedOwnParticipation }) => {
+      if (endedOwnParticipation) {
+        showSuccess(
+          `Turno transferido a ${newResponsible.userName}. Tu participación ha finalizado.`,
+        );
+        try {
+          await fetch("/api/v2/workstation/lock-session", { method: "POST" });
+        } catch {}
+        lockSession();
+        router.push("/workstation");
+      } else {
+        showSuccess(
+          `Turno transferido a ${newResponsible.userName}. Ahora participas como apoyo.`,
+        );
+      }
+    },
+  );
+
   const displayParticipants = useMemo(
     () =>
       activeContextParticipants.map((participant) =>
-        participantToShiftParticipant(participant, getUserAvatar, registeredUsers),
+        participantToShiftParticipant(
+          participant,
+          getUserAvatar,
+          registeredUsers,
+        ),
       ),
     [activeContextParticipants, getUserAvatar, registeredUsers],
   );
@@ -168,22 +213,36 @@ export function ShiftsPage() {
 
   // ── Derived shift for child components ──
 
-  const derivedShift = useMemo<ShiftViewModel | null>(
-    () =>
-      currentShift
-        ? {
-          ...currentShift,
-          participants: displayParticipants,
-          summary: getShiftActivitySummary(
-            currentShift.id,
-            operations,
-            movements,
+  const derivedShift = useMemo<ShiftViewModel | null>(() => {
+    if (!currentShift) return null;
+
+    const hasOpeningSnapshot =
+      currentShift.openingBalances.banks.length > 0 ||
+      currentShift.openingBalances.cashPhysical > 0;
+
+    const openingBalances = hasOpeningSnapshot
+      ? currentShift.openingBalances
+      : {
+          cashPhysical: cash.physicalBalance,
+          cashReserved: cash.reservedOperations.reduce(
+            (sum, res) => sum + res.amount,
+            0,
           ),
-          activity: getShiftActivity(currentShift, operations, movements),
-        }
-        : null,
-    [currentShift, displayParticipants, operations, movements],
-  );
+          banks: banks.map((b) => ({
+            bankId: b.id,
+            bankName: b.bankName,
+            balance: b.realBalance,
+          })),
+        };
+
+    return {
+      ...currentShift,
+      openingBalances,
+      participants: displayParticipants,
+      summary: getShiftActivitySummary(currentShift.id, operations, movements),
+      activity: getShiftActivity(currentShift, operations, movements),
+    };
+  }, [currentShift, cash, banks, displayParticipants, operations, movements]);
 
   // ── Permissions (delegated to domain capabilities) ──
 
@@ -195,25 +254,8 @@ export function ShiftsPage() {
     systemRole: "owner" | "employee";
   }) => {
     if (!canAddParticipant()) return;
-
-    if (derivedShift) {
-      try {
-        await fetch(`/api/shifts/${derivedShift.id}/participants`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            userId: user.userId,
-            userName: user.name,
-            systemRole: user.systemRole
-          })
-        });
-        await useShiftContextPayload.refreshShifts();
-      } catch (e) {
-        console.error("Error adding participant to DB:", e);
-      }
-    }
-
     addParticipant(user.userId);
+    await useShiftContextPayload.refreshShifts();
   };
 
   const handleRemoveParticipant = async (participantId: string) => {
@@ -224,22 +266,10 @@ export function ShiftsPage() {
 
     if (!canRemoveParticipant(participant.userId)) return;
 
-    if (derivedShift) {
-      try {
-        await fetch(`/api/shifts/${derivedShift.id}/participants`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: participant.userId, status: "left" })
-        });
-        await useShiftContextPayload.refreshShifts();
-      } catch (e) {
-        console.error("Error removing participant from DB:", e);
-      }
-    }
-
     const result = removeParticipant(participant.userId);
     if (!result.success) return;
 
+    await useShiftContextPayload.refreshShifts();
     showSuccess(`Se retiró exitosamente a ${participant.name} del turno.`);
   };
 
@@ -256,37 +286,50 @@ export function ShiftsPage() {
         <PageHeader
           title="Turno actual"
           description="Consulta el turno activo y el historial de jornadas."
+          className="mb-0"
         />
-        <section className="rounded-xl border border-brand-border bg-white p-6">
-          <h2 className="text-lg font-semibold text-slate-900">
-            No hay un turno abierto
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Las operaciones permanecerán bloqueadas hasta que el responsable
-            inicie un nuevo turno.
+        <SurfaceCard
+          title="No hay un turno abierto"
+          subtitle="Las operaciones permanecerán bloqueadas hasta iniciar una jornada"
+          icon={SystemIcons.shiftClock}
+          iconTone="neutral"
+        >
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Quien abra el turno asumirá automáticamente la responsabilidad
+            titular de la caja.
           </p>
           {canStartShift() ? (
             <button
               type="button"
-              className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white"
+              className="btn-primary mt-4"
               onClick={() => {
                 if (canStartShift()) setIsStartModalOpen(true);
               }}
             >
+              <SystemIcons.shiftStart className="h-4 w-4" />
               Iniciar nuevo turno
             </button>
           ) : (
-            <p className="mt-4 text-sm text-slate-500">
-              Solo el responsable actual puede iniciar un turno.
-            </p>
+            <div className="cc-panel-inset mt-4 flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm text-slate-500 dark:text-slate-400">
+              <IconBadge icon={SystemIcons.warning} tone="amber" size="xs" />
+              <span>
+                Ya existe un turno en curso o debes identificarte para abrir un
+                turno.
+              </span>
+            </div>
           )}
-        </section>
+        </SurfaceCard>
         <ShiftHistory shifts={closedShifts} />
         {isStartModalOpen && (
           <StartShiftModal
             cash={cash}
             banks={banks}
             onClose={() => setIsStartModalOpen(false)}
+            onSuccess={() => {
+              showSuccess(
+                "Turno abierto correctamente. Ahora eres el responsable del turno.",
+              );
+            }}
           />
         )}
       </div>
@@ -294,13 +337,14 @@ export function ShiftsPage() {
   }
 
   return (
-    <div>
+    <div className="space-y-6">
       <PageHeader
-        title="Turnos"
+        title="Turno actual"
         description="Consulta el turno activo, sus participantes y el historial de jornadas."
+        className="mb-0"
       />
 
-      <div className="mt-6 space-y-6">
+      <div className="space-y-6">
         <ActiveShiftCard
           shift={derivedShift}
           onViewDetails={() => setIsDetailsModalOpen(true)}
@@ -311,14 +355,16 @@ export function ShiftsPage() {
             participantsSection?.scrollIntoView({ behavior: "smooth" });
           }}
           onTransferResponsibility={() => {
-            if (isCurrentUserResponsible()) {
-              const responsibleUserId = getContextResponsibleUserId();
-              if (responsibleUserId) {
-                openTransfer(responsibleUserId);
-              }
+            if (
+              isCurrentUserResponsible() &&
+              eligibleTransferUsers.length > 0
+            ) {
+              openTransfer();
             }
           }}
-          canTransferResponsibility={isCurrentUserResponsible()}
+          canTransferResponsibility={
+            isCurrentUserResponsible() && eligibleTransferUsers.length > 0
+          }
         />
 
         <ShiftActivitySummary summary={derivedShift.summary} />
@@ -353,13 +399,18 @@ export function ShiftsPage() {
         onAdd={handleAddParticipant}
       />
 
-      {showTransferModal && selectedTransferUser && (
+      {showTransferModal && (
         <TransferResponsibilityModal
           isEnding={isEnding}
+          eligibleUsers={eligibleTransferUsers}
           selectedParticipant={selectedTransferUser}
           transferSummary={transferSummary}
           transferPin={transferPin}
           transferError={transferError}
+          endMyParticipation={endMyParticipation}
+          onEndMyParticipationChange={handleEndMyParticipationChange}
+          onSelectUser={selectUser}
+          onClearSelectedUser={clearSelectedUser}
           onClose={closeTransfer}
           onPinChange={handlePinChange}
           onConfirm={handleTransferConfirm}

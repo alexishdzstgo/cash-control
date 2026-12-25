@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye } from "lucide-react";
+import { Eye } from "@/components/system/icons";
 import { CASH_CLOSING_CATEGORY_META } from "@/lib/cashClosing";
 import { formatCurrency } from "@/lib/formatters";
 import type { CashMovement, CashMovementCategory } from "@/types/cash-closing";
@@ -60,20 +60,21 @@ export function CashMovementBreakdown({
   const categories = buildCategorySummary(movements);
   const direction = categories[0]?.direction ?? "in";
   const displayedTotal =
-    total ??
-    categories.reduce((sum, category) => sum + category.total, 0);
+    total ?? categories.reduce((sum, category) => sum + category.total, 0);
 
   if (categories.length === 0) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
-        <p className="text-sm text-slate-500">{emptyMessage}</p>
+      <div className="cc-surface-card p-6 text-center">
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          {emptyMessage}
+        </p>
       </div>
     );
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
-      <h3 className="mb-4 text-sm font-bold uppercase tracking-wide text-slate-400">
+    <div className="cc-surface-card p-5">
+      <h3 className="mb-4 text-sm font-bold uppercase tracking-wide text-slate-400 dark:text-slate-400">
         {title}
       </h3>
 
@@ -81,16 +82,16 @@ export function CashMovementBreakdown({
         {categories.map((category) => (
           <div
             key={category.category}
-            className="flex flex-col gap-3 rounded-lg border border-slate-100 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between"
+            className="cc-panel-inset flex flex-col gap-3 rounded-xl p-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
                 {category.label}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {category.helperText}
               </p>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
                 {category.count}{" "}
                 {category.count === 1 ? "movimiento" : "movimientos"}
               </p>
@@ -100,8 +101,8 @@ export function CashMovementBreakdown({
               <span
                 className={`text-sm font-semibold tabular-nums ${
                   category.direction === "in"
-                    ? "text-emerald-700"
-                    : "text-orange-700"
+                    ? "text-emerald-700 dark:text-emerald-400"
+                    : "text-orange-700 dark:text-amber-400"
                 }`}
               >
                 {category.direction === "in" ? "+" : "-"}
@@ -110,7 +111,7 @@ export function CashMovementBreakdown({
               <button
                 type="button"
                 onClick={() => onViewCategory(category.category)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 transition hover:text-slate-800"
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 transition hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
               >
                 <Eye className="h-3.5 w-3.5 shrink-0" />
                 <span>Ver movimientos</span>
@@ -121,13 +122,15 @@ export function CashMovementBreakdown({
       </div>
 
       {totalLabel && (
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
-          <span className="text-sm font-semibold text-slate-900">
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <span className="text-sm font-semibold text-slate-900 dark:text-white">
             {totalLabel}
           </span>
           <span
             className={`text-sm font-bold tabular-nums ${
-              direction === "in" ? "text-emerald-700" : "text-orange-700"
+              direction === "in"
+                ? "text-emerald-700 dark:text-emerald-400"
+                : "text-orange-700 dark:text-amber-400"
             }`}
           >
             {direction === "in" ? "+" : "-"}

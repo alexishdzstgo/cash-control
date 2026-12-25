@@ -118,18 +118,18 @@ export function CommissionRuleDialog({
   const validation =
     parsed.minAmountCents !== null && parsed.fixedAmountCents !== null
       ? validateCommissionRuleCandidate(
-        {
-          id: mode === "edit" ? rule?.id : undefined,
-          operationType: formState.operationType,
-          minAmountCents: parsed.minAmountCents,
-          maxAmountCents: parsed.maxAmountCents,
-          calculationType: "fixed",
-          fixedAmountCents: parsed.fixedAmountCents,
-          status: formState.status,
-          zeroCommissionReason: formState.reason,
-        },
-        existingRules,
-      )
+          {
+            id: mode === "edit" ? rule?.id : undefined,
+            operationType: formState.operationType,
+            minAmountCents: parsed.minAmountCents,
+            maxAmountCents: parsed.maxAmountCents,
+            calculationType: "fixed",
+            fixedAmountCents: parsed.fixedAmountCents,
+            status: formState.status,
+            zeroCommissionReason: formState.reason,
+          },
+          existingRules,
+        )
       : { errors: [], warnings: [] };
 
   const errors = [...parseErrors, ...validation.errors];
@@ -222,7 +222,7 @@ export function CommissionRuleDialog({
             }
             className={inputClass}
           >
-            <option value="deposito">Deposito</option>
+            <option value="deposito">Depósito</option>
             <option value="retiro">Retiro</option>
           </select>
         </Field>
@@ -245,7 +245,7 @@ export function CommissionRuleDialog({
         </Field>
 
         <Field
-          label="Monto minimo"
+          label="Monto mínimo"
           error={hasAttemptedSubmit ? fieldErrors.minAmount : undefined}
           validationField="minAmount"
         >
@@ -271,7 +271,7 @@ export function CommissionRuleDialog({
         </Field>
 
         <Field
-          label="Monto maximo"
+          label="Monto máximo"
           error={hasAttemptedSubmit ? fieldErrors.maxAmount : undefined}
           validationField="maxAmount"
         >
@@ -307,12 +307,12 @@ export function CommissionRuleDialog({
                 })
               }
             />
-            Sin limite maximo
+            Sin límite máximo
           </label>
         </Field>
 
         <Field
-          label="Comision fija"
+          label="Comisión fija"
           error={hasAttemptedSubmit ? fieldErrors.fixedAmount : undefined}
           validationField="fixedAmount"
         >
@@ -369,8 +369,8 @@ export function CommissionRuleDialog({
       </div>
 
       {errors.length > 0 && !isReadOnly && hasAttemptedSubmit && (
-        <div className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-          <ul className="space-y-1 text-sm text-red-700">
+        <div className="cc-panel-inset mt-5 rounded-xl border-rose-200 px-4 py-3 dark:border-rose-500/40">
+          <ul className="space-y-1 text-sm text-rose-700 dark:text-rose-300">
             {errors.map((error, index) => (
               <li key={`${error.code}-${index}`}>{error.message}</li>
             ))}
@@ -379,7 +379,7 @@ export function CommissionRuleDialog({
       )}
 
       {rule?.hasBeenApplied && mode !== "view" && (
-        <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <div className="cc-panel-inset mt-5 rounded-xl border-amber-200 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/35 dark:text-amber-300">
           Esta regla ya fue aplicada. Al guardarla se creara una nueva version y
           la regla anterior quedara inactiva.
         </div>
@@ -409,7 +409,10 @@ function Field({
       </div>
       {children}
       {error && (
-        <p id={errorId} className="mt-2 text-sm font-medium text-red-600">
+        <p
+          id={errorId}
+          className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
+        >
           {error}
         </p>
       )}
@@ -425,4 +428,4 @@ function centsToInput(cents?: number | null): string {
 }
 
 const inputClass =
-  "field-input rounded-xl px-4 py-3 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400";
+  "field-input rounded-xl px-4 py-3 disabled:cursor-not-allowed disabled:opacity-60";

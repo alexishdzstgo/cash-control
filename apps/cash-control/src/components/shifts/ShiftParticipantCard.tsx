@@ -1,7 +1,7 @@
 "use client";
 
-import { ShieldCheck, UserRoundCheck, UserX } from "lucide-react";
 import { UserAvatar } from "@/components/shared/UserAvatar";
+import { SystemIcons } from "@/components/system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ShiftParticipant } from "@/types/shift";
@@ -20,19 +20,9 @@ const systemRoleLabels: Record<string, string> = {
   employee: "Empleado",
 };
 
-const shiftRoleLabels: Record<string, string> = {
-  shift_responsible: "Responsable del turno",
-  operator: "Apoyo",
-};
-
 const systemRoleBadgeVariants: Record<string, "brand" | "neutral"> = {
   owner: "brand",
   employee: "neutral",
-};
-
-const shiftRoleBadgeVariants: Record<string, "info" | "neutral"> = {
-  shift_responsible: "info",
-  operator: "neutral",
 };
 
 export function ShiftParticipantCard({
@@ -51,25 +41,18 @@ export function ShiftParticipantCard({
   const showActions = !isResponsible && (canRemove || canReceiveResponsibility);
 
   return (
-    <div className="rounded-xl border border-brand-border bg-white p-4 transition-colors hover:border-slate-300">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="cc-panel-inset rounded-xl p-4 transition-colors hover:border-slate-300 dark:hover:border-slate-600">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2.5">
             <UserAvatar
               name={participant.name}
               avatar={participant.avatar}
               size="sm"
             />
-            <h4 className="font-medium text-slate-900">{participant.name}</h4>
-            {isResponsible && (
-              <Badge variant="brand">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Responsable actual
-              </Badge>
-            )}
-          </div>
-
-          <div className="mt-2 flex flex-wrap gap-2">
+            <h4 className="font-bold text-slate-900 dark:text-white">
+              {participant.name}
+            </h4>
             <Badge
               variant={
                 systemRoleBadgeVariants[participant.systemRole] ?? "neutral"
@@ -77,16 +60,17 @@ export function ShiftParticipantCard({
             >
               {systemRoleLabels[participant.systemRole]}
             </Badge>
-            <Badge
-              variant={
-                shiftRoleBadgeVariants[participant.shiftRole] ?? "neutral"
-              }
-            >
-              {shiftRoleLabels[participant.shiftRole]}
-            </Badge>
+            {isResponsible ? (
+              <Badge variant="success">
+                <SystemIcons.custodyShield className="h-3 w-3" />
+                Responsable del turno
+              </Badge>
+            ) : (
+              <Badge variant="neutral">Apoyo</Badge>
+            )}
           </div>
 
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
             Incorporado a las {joinedAt}
           </p>
         </div>
@@ -100,7 +84,7 @@ export function ShiftParticipantCard({
                 onClick={onTransfer}
                 className="w-full sm:w-auto"
               >
-                <UserRoundCheck className="mr-1.5 h-4 w-4 text-violet-600" />
+                <SystemIcons.userActive className="mr-1.5 h-3.5 w-3.5 text-violet-500 dark:text-violet-400" />
                 Entregar responsabilidad
               </Button>
             )}
@@ -109,9 +93,9 @@ export function ShiftParticipantCard({
                 variant="ghost"
                 size="sm"
                 onClick={onRemove}
-                className="w-full text-red-600 hover:bg-red-50 hover:text-red-700 sm:w-auto"
+                className="w-full text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-500/15 sm:w-auto"
               >
-                <UserX className="mr-1.5 h-4 w-4" />
+                <SystemIcons.userEnd className="mr-1.5 h-3.5 w-3.5" />
                 Retirar del turno
               </Button>
             )}

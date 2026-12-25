@@ -1,6 +1,16 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedOwner } from "@/lib/api-v2/server/auth";
-import { executeV2Rpc } from "@/lib/api-v2/server/db";
+import {
+  buildSafeErrorDetails,
+  createOperatorSessionToken,
+  getAuthenticatedOwner,
+  OPERATOR_SESSION_COOKIE,
+} from "@/lib/api-v2/server/auth";
+import { executeV2Rpc, getV2LocalPool } from "@/lib/api-v2/server/db";
+import {
+  consumeRateLimit,
+  getClientIp,
+  resetRateLimit,
+} from "@/lib/api-v2/server/rateLimit";
 import type {
   JoinShiftParams,
   JoinShiftResult,
@@ -90,6 +100,25 @@ export async function POST(
       );
     }
 
+    const rateKey = `shift-join-pin:${businessId}:${operatorMemberId}:${getClientIp(request)}`;
+    const rate = consumeRateLimit(rateKey, {
+      maxAttempts: 8,
+      windowMs: 5 * 60 * 1000,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "RATE_LIMITED",
+          message: `Demasiados intentos de PIN. Intenta nuevamente en ${rate.retryAfterSeconds} segundos.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
+      );
+    }
+
     // Invocación RPC v2
     const result = await executeV2Rpc<JoinShiftResult>("rpc_join_shift", [
       businessId,
@@ -109,7 +138,33 @@ export async function POST(
       return NextResponse.json(result, { status: statusCode });
     }
 
-    return NextResponse.json(result, { status: 200 });
+    resetRateLimit(rateKey);
+
+    const response = NextResponse.json(result, { status: 200 });
+    const memberRes = await getV2LocalPool().query(
+      "SELECT role FROM public.business_members WHERE id = $1 AND business_id = $2 LIMIT 1;",
+      [operatorMemberId, businessId],
+    );
+    const roleVal = memberRes.rows[0]?.role;
+    if (roleVal) {
+      const normalizedRole =
+        roleVal === "owner" || roleVal === "manager" ? roleVal : "cashier";
+      response.cookies.set({
+        name: OPERATOR_SESSION_COOKIE,
+        value: createOperatorSessionToken({
+          businessId,
+          memberId: operatorMemberId,
+          memberRole: normalizedRole,
+        }),
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 16 * 60 * 60,
+      });
+    }
+
+    return response;
   } catch (error: unknown) {
     const message =
       error instanceof Error
@@ -119,8 +174,11 @@ export async function POST(
       {
         ok: false,
         code: "INTERNAL_SERVER_ERROR",
-        message,
-        details: { raw: String(error) },
+        message:
+          process.env.NODE_ENV === "production"
+            ? "Error interno procesando incorporación al turno."
+            : message,
+        details: buildSafeErrorDetails(error),
       },
       { status: 500 },
     );

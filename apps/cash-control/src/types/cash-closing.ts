@@ -14,7 +14,9 @@ export type CashMovementCategory =
   | "delivered_withdrawal"
   | "reserved_withdrawal"
   | "business_fund_income"
-  | "business_fund_withdrawal";
+  | "business_fund_withdrawal"
+  | "other_movement_income"
+  | "other_movement_expense";
 
 export type CashMovementDirection = "in" | "out";
 
@@ -27,7 +29,11 @@ export type CashMovement = {
   amount: number;
   registeredAt: string;
   registeredBy: string;
-  sourceType?: "operation" | "administrative_movement" | "reserved_withdrawal";
+  sourceType?:
+    | "operation"
+    | "administrative_movement"
+    | "reserved_withdrawal"
+    | "other_movement";
   sourceId?: string;
   bankName?: string;
   customerName?: string;
@@ -45,7 +51,7 @@ export type BankClosingMovement = {
   amount: number;
   registeredAt: string;
   registeredBy: string;
-  sourceType?: "operation" | "administrative_movement";
+  sourceType?: "operation" | "administrative_movement" | "other_movement";
   sourceId?: string;
   customerName?: string;
 };
@@ -79,7 +85,9 @@ export type FinancialTimelineEvent = {
     | "withdrawal"
     | "reserved_cash_allocation"
     | "business_fund_income"
-    | "business_fund_withdrawal";
+    | "business_fund_withdrawal"
+    | "other_movement_income"
+    | "other_movement_expense";
   title: string;
   badge: string;
   occurredAt: string;

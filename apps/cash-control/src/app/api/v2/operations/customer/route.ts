@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { executeV2Rpc } from "@/lib/api-v2/server/db";
+import {
+  buildSafeErrorDetails,
+  getAuthenticatedOwner,
+} from "@/lib/api-v2/server/auth";
+import { executeV2Rpc, getV2LocalPool } from "@/lib/api-v2/server/db";
 import type {
   CustomerOperationResult,
   RegisterCustomerOperationParams,
@@ -13,6 +17,19 @@ export async function POST(
   request: Request,
 ): Promise<NextResponse<V2ApiResponse<CustomerOperationResult>>> {
   try {
+    const ownerSession = await getAuthenticatedOwner(request);
+    if (!ownerSession) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "UNAUTHORIZED",
+          message:
+            "Tu sesión expiró o no estás autenticado. Inicia sesión para registrar operaciones.",
+        },
+        { status: 401 },
+      );
+    }
+
     const body =
       (await request.json()) as Partial<RegisterCustomerOperationParams>;
 
@@ -30,11 +47,13 @@ export async function POST(
       operatorMemberId,
       operatorPin,
       customerAccountRef,
+      whatsappLast4,
       bankFolio,
       notes,
       commissionOverrideCents,
       supervisorPin,
       supervisorMemberId,
+      commissionMode,
     } = body;
 
     // Token operativo de terminal: priorizar cabecera x-terminal-session
@@ -50,6 +69,17 @@ export async function POST(
           message: "businessId debe ser un UUID válido.",
         },
         { status: 400 },
+      );
+    }
+
+    if (businessId !== ownerSession.businessId) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "FORBIDDEN_BUSINESS_ACCESS",
+          message: "No tienes autorización sobre esta empresa.",
+        },
+        { status: 403 },
       );
     }
 
@@ -85,6 +115,22 @@ export async function POST(
           ok: false,
           code: "VALIDATION_ERROR",
           message: "type debe ser 'deposit' o 'withdrawal'.",
+        },
+        { status: 400 },
+      );
+    }
+
+    if (
+      commissionMode &&
+      commissionMode !== "deposited" &&
+      commissionMode !== "cash" &&
+      commissionMode !== "deducted"
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          message: "commissionMode debe ser 'deposited', 'cash' o 'deducted'.",
         },
         { status: 400 },
       );
@@ -165,7 +211,25 @@ export async function POST(
       );
     }
 
-    // 2. Invocar RPC canónica de operación financiera
+    const normalizedWhatsappLast4 =
+      typeof whatsappLast4 === "string" ? whatsappLast4.trim() : "";
+
+    if (
+      normalizedWhatsappLast4 !== "" &&
+      !/^\d{4}$/.test(normalizedWhatsappLast4)
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          message:
+            "Los últimos 4 dígitos de WhatsApp deben ser exactamente 4 números.",
+        },
+        { status: 400 },
+      );
+    }
+
+    // 2. Invocar RPC canónica de operación financiera (con contexto de dueño autenticado)
     const result = await executeV2Rpc<CustomerOperationResult>(
       "rpc_register_customer_operation",
       [
@@ -179,24 +243,28 @@ export async function POST(
         senderName.trim(),
         receiverName.trim(),
         sessionToken,
-        operatorMemberId || null,
+        operatorMemberId || ownerSession.memberId || null,
         operatorPin || null,
         customerAccountRef || null,
         bankFolio || null,
         notes || null,
-        commissionOverrideCents || null,
+        commissionOverrideCents ?? null,
         supervisorPin || null,
         supervisorMemberId || null,
+        commissionMode || "deposited",
       ],
+      { authenticatedUserId: ownerSession.ownerUserId },
     );
 
     if (!result.ok) {
       const statusCode =
         result.code === "OPERATIONAL_SESSION_EXPIRED" ||
         result.code === "OPERATIONAL_SESSION_REVOKED" ||
-        result.code === "INVALID_OPERATOR_PIN"
+        result.code === "INVALID_OPERATOR_PIN" ||
+        result.code === "AUTH_REQUIRED"
           ? 401
           : result.code === "FORBIDDEN_BUSINESS_ACCESS" ||
+              result.code === "OPERATOR_NOT_ACTIVE" ||
               result.code === "SUPERVISOR_APPROVAL_REQUIRED"
             ? 403
             : result.code === "IDEMPOTENCY_CONFLICT" ||
@@ -205,6 +273,31 @@ export async function POST(
               : 400;
 
       return NextResponse.json(result, { status: statusCode });
+    }
+
+    if (result.data?.operation_id) {
+      if (normalizedWhatsappLast4 !== "") {
+        const waRes = await executeV2Rpc(
+          "rpc_set_operation_whatsapp_last4",
+          [businessId, result.data.operation_id, normalizedWhatsappLast4],
+          { authenticatedUserId: ownerSession.ownerUserId },
+        );
+        if (!waRes.ok) {
+          console.error(
+            "[v2/operations/customer] No se pudo guardar whatsapp_last4:",
+            waRes.message,
+          );
+        }
+      }
+
+      const pool = getV2LocalPool();
+      const fRes = await pool.query(
+        "SELECT folio FROM public.operations WHERE id = $1 LIMIT 1;",
+        [result.data.operation_id],
+      );
+      if (fRes.rows[0]?.folio) {
+        result.data.folio = fRes.rows[0].folio;
+      }
     }
 
     return NextResponse.json(result, { status: 200 });
@@ -217,8 +310,11 @@ export async function POST(
       {
         ok: false,
         code: "INTERNAL_SERVER_ERROR",
-        message,
-        details: { raw: String(error) },
+        message:
+          process.env.NODE_ENV === "production"
+            ? "Error interno procesando operación de cliente."
+            : message,
+        details: buildSafeErrorDetails(error),
       },
       { status: 500 },
     );

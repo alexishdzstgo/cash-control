@@ -1,97 +1,136 @@
 "use client";
 
-import {
-  ArrowDownToLine,
-  ArrowRight,
-  ArrowUpFromLine,
-  History,
-  WalletCards,
-} from "lucide-react";
 import Link from "next/link";
 import { useMockSession } from "@/components/session/MockSessionContext";
 import { ACTION_BUTTON_CARD_CLASSES } from "@/components/shared/actionButtonStyles";
 import { useShift } from "@/components/shifts/ShiftContext";
+import {
+  IconBadge,
+  SurfaceCard,
+  type SystemIcon,
+  SystemIcons,
+  type SystemTone,
+} from "@/components/system";
+import { ArrowRight, Repeat } from "@/components/system/icons";
 
-const quickActions = [
+type QuickActionItem = {
+  title: string;
+  description: string;
+  href: string;
+  icon: SystemIcon;
+  tone: SystemTone;
+  requiresOpenShift?: boolean;
+};
+
+const baseQuickActions: QuickActionItem[] = [
   {
     title: "Nuevo depósito",
     description: "Registrar depósito",
     href: "/deposits",
-    icon: ArrowDownToLine,
+    icon: SystemIcons.deposit,
+    tone: "blue",
+    requiresOpenShift: true,
   },
   {
     title: "Nuevo retiro",
     description: "Registrar retiro",
     href: "/withdrawals",
-    icon: ArrowUpFromLine,
+    icon: SystemIcons.withdrawal,
+    tone: "mint",
+    requiresOpenShift: true,
   },
   {
-    title: "Nuevo movimiento de fondos",
-    description: "Ingreso o retiro del negocio",
+    title: "Otros",
+    description: "Cobro o pago de tienda",
+    href: "/other-movements",
+    icon: Repeat,
+    tone: "amber",
+    requiresOpenShift: true,
+  },
+  {
+    title: "Fondos del negocio",
+    description: "Traslados, fondeos y gastos",
     href: "/business-funds",
-    icon: WalletCards,
-  },
-  {
-    title: "Historial",
-    description: "Buscar operación",
-    href: "/history",
-    icon: History,
+    icon: SystemIcons.fundsTransfer,
+    tone: "violet",
+    requiresOpenShift: true,
   },
 ];
 
 export function QuickActions() {
   const { currentShift } = useShift();
   const { hasActiveParticipation, authenticatedUser } = useMockSession();
+  const isOwner = authenticatedUser?.systemRole === "owner";
   const userHasActiveParticipation = authenticatedUser
     ? hasActiveParticipation(authenticatedUser.userId)
     : false;
+  const hasOpenShift = currentShift?.status === "open";
+
+  const actions: QuickActionItem[] = [
+    ...baseQuickActions,
+    isOwner
+      ? {
+          title: "Ganancias y reportes",
+          description: "Resumen, cortes e incidencias",
+          href: "/reports",
+          icon: SystemIcons.profit,
+          tone: "mint",
+          requiresOpenShift: false,
+        }
+      : {
+          title: "Historial",
+          description: "Buscar operación",
+          href: "/history",
+          icon: SystemIcons.history,
+          tone: "blue",
+          requiresOpenShift: false,
+        },
+  ];
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="mb-4">
-        <h2 className="text-lg font-semibold text-slate-900">
-          Acciones rápidas
-        </h2>
-
-        <p className="mt-1 text-sm text-slate-500">
-          Accede a las tareas más utilizadas.
-        </p>
-      </div>
-
-      {!currentShift && (
-        <p className="mb-3 text-sm text-slate-500">
+    <SurfaceCard
+      title="Acciones rápidas"
+      subtitle="Accede a las tareas más utilizadas"
+    >
+      {!hasOpenShift ? (
+        <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">
           Inicia un turno para registrar operaciones.
         </p>
-      )}
-      {!userHasActiveParticipation && (
-        <p className="mb-3 text-sm text-slate-500">
+      ) : !userHasActiveParticipation ? (
+        <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">
           Activa tu participación para registrar operaciones.
         </p>
-      )}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {quickActions.map((action) => {
-          const Icon = action.icon;
+      ) : null}
 
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {actions.map((action) => {
+          // El dueño puede acceder a Fondos del negocio incluso con turno cerrado (Retiro del dueño / Capital)
+          const allowWithoutShift =
+            !action.requiresOpenShift ||
+            (isOwner && action.href === "/business-funds");
           const disabled =
-            action.href !== "/history" &&
-            (!userHasActiveParticipation || currentShift?.status !== "open");
+            !allowWithoutShift &&
+            (!userHasActiveParticipation || !hasOpenShift);
+
           const content = (
             <>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition-colors group-hover:bg-primary-blue-soft group-hover:text-primary-blue">
-                <Icon className="h-4 w-4" />
-              </div>
+              <IconBadge
+                icon={action.icon}
+                tone={disabled ? "neutral" : action.tone}
+                size="md"
+              />
 
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-slate-900">
+                <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
                   {action.title}
                 </p>
 
-                <p className="truncate text-xs text-slate-500">
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                   {action.description}
                 </p>
               </div>
 
-              <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-500" />
+              <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-500 dark:text-slate-600 dark:group-hover:text-slate-300" />
             </>
           );
           return disabled ? (
@@ -117,6 +156,6 @@ export function QuickActions() {
           );
         })}
       </div>
-    </section>
+    </SurfaceCard>
   );
 }

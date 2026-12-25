@@ -10,6 +10,8 @@ import {
   ModalSection,
   ModalShell,
 } from "@/components/shared/ModalShell";
+import { IconBadge } from "@/components/system";
+import { AlertTriangle } from "@/components/system/icons";
 import { getBankLabel } from "@/config/banks";
 import {
   calculateCommission,
@@ -71,7 +73,8 @@ type OperationCorrectionModalProps = {
 };
 
 const inputClass = "field-input px-4 py-3";
-const labelClass = "mb-2 block text-sm font-semibold text-slate-700";
+const labelClass =
+  "mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200";
 
 export function OperationCorrectionModal({
   operation,
@@ -97,7 +100,7 @@ export function OperationCorrectionModal({
 
     setAmount(operation.amount.toFixed(2));
     setBankResourceId(operation.bankResourceId ?? "");
-    setBankFolio(operation.bankFolio);
+    setBankFolio(operation.bankReference ?? "");
     setDestinationAccountLast4(operation.destinationAccountLast4 ?? "");
     setReceiverName(operation.receiverName);
     setReason("");
@@ -256,16 +259,22 @@ export function OperationCorrectionModal({
       }
     >
       <div className="space-y-4">
-        <ModalSection className="border-amber-200 bg-amber-50/50">
-          <p className="text-sm font-semibold text-amber-900">
-            Esta corrección puede actualizar los saldos del negocio. Los datos
-            anteriores no se eliminarán.
-          </p>
+        <ModalSection className="cc-panel-inset border-amber-200 dark:border-amber-500/35">
+          <div className="flex items-start gap-2.5">
+            <IconBadge icon={AlertTriangle} tone="amber" size="xs" />
+            <p className="text-sm font-semibold text-amber-900 dark:text-amber-300">
+              Esta corrección puede actualizar los saldos del negocio. Los datos
+              anteriores no se eliminarán.
+            </p>
+          </div>
         </ModalSection>
 
         <ModalSection>
           <div className="grid gap-3 md:grid-cols-3">
-            <ModalInfoItem label="Folio actual" value={operation.bankFolio} />
+            <ModalInfoItem
+              label="Folio actual"
+              value={operation.folio || operation.bankFolio}
+            />
             <ModalInfoItem label="Tipo" value={operation.type} />
             <ModalInfoItem
               label="Monto actual"
@@ -362,8 +371,8 @@ export function OperationCorrectionModal({
                 value={
                   operation.withdrawalCommissionMode
                     ? withdrawalCommissionModeLabels[
-                    operation.withdrawalCommissionMode
-                    ]
+                        operation.withdrawalCommissionMode
+                      ]
                     : "No disponible"
                 }
               />
@@ -376,8 +385,8 @@ export function OperationCorrectionModal({
                 value={
                   commissionPreview
                     ? formatCurrency(
-                      centsToPesos(commissionPreview.commissionAmountCents),
-                    )
+                        centsToPesos(commissionPreview.commissionAmountCents),
+                      )
                     : "Sin regla disponible"
                 }
               />
@@ -386,8 +395,8 @@ export function OperationCorrectionModal({
         )}
 
         {isPendingWithdrawal && (
-          <ModalSection className="border-violet-200 bg-violet-50/70">
-            <p className="text-sm font-semibold text-violet-900">
+          <ModalSection className="cc-panel-inset border-violet-200 dark:border-violet-500/35">
+            <p className="text-sm font-semibold text-violet-900 dark:text-violet-300">
               Este retiro todavía no ha sido entregado. La reserva de efectivo
               se actualizará automáticamente.
             </p>
@@ -466,21 +475,21 @@ export function OperationCorrectionModal({
 
         {changePreview.length > 0 && (
           <ModalSection>
-            <h3 className="mb-4 text-sm font-bold text-slate-900">
+            <h3 className="mb-4 text-sm font-bold text-slate-900 dark:text-white">
               Cambios detectados
             </h3>
             <div className="space-y-3">
               {changePreview.map((change) => (
                 <div
                   key={change.label}
-                  className="grid gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-sm md:grid-cols-[160px_1fr]"
+                  className="cc-panel-inset grid gap-2 rounded-lg px-3 py-2 text-sm md:grid-cols-[160px_1fr]"
                 >
-                  <span className="font-semibold text-slate-700">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
                     {change.label}
                   </span>
-                  <span className="text-slate-600">
+                  <span className="text-slate-600 dark:text-slate-300">
                     {change.before} →{" "}
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-slate-900 dark:text-white">
                       {change.after}
                     </span>
                   </span>
@@ -491,9 +500,10 @@ export function OperationCorrectionModal({
         )}
 
         {(formError || error) && (
-          <p className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
-            {formError ?? error}
-          </p>
+          <div className="cc-panel-inset flex items-center gap-2.5 rounded-xl border-rose-200 px-4 py-3 text-sm font-medium text-rose-700 dark:border-rose-500/40 dark:text-rose-300">
+            <IconBadge icon={AlertTriangle} tone="rose" size="xs" />
+            <span>{formError ?? error}</span>
+          </div>
         )}
       </div>
     </ModalShell>
@@ -600,8 +610,8 @@ function getChangePreview({
 
   addChange(
     changes,
-    "Folio/referencia",
-    operation.bankFolio,
+    "Referencia bancaria",
+    operation.bankReference ?? "",
     normalizeWithdrawalBankReference(bankFolio),
   );
 

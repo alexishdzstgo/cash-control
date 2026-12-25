@@ -1,6 +1,7 @@
-import { AlertTriangle, Landmark, Eye, Pencil, EyeOff, Trash2 } from "lucide-react";
+import { IconBadge, SurfaceCard, SystemIcons } from "@/components/system";
+import { Eye, EyeOff, Pencil, Trash2 } from "@/components/system/icons";
 import { formatCurrency } from "@/lib/formatters";
-import type { BankAccountBalance, BalanceStatus } from "@/types/balance";
+import type { BalanceStatus, BankAccountBalance } from "@/types/balance";
 
 type BankAccountsListProps = {
   accounts: BankAccountBalance[];
@@ -12,27 +13,27 @@ type BankAccountsListProps = {
 
 const statusConfig: Record<
   BalanceStatus,
-  { label: string; dotClass: string; textClass: string }
+  { label: string; dotClass: string; pillClass: string }
 > = {
   available: {
     label: "Activa",
-    dotClass: "bg-emerald-500",
-    textClass: "text-emerald-700",
+    dotClass: "cc-status-ok-dot",
+    pillClass: "cc-status-ok cc-status-ok-text",
   },
   low: {
     label: "Saldo bajo",
-    dotClass: "bg-amber-400",
-    textClass: "text-amber-700",
+    dotClass: "cc-status-warn-dot",
+    pillClass: "cc-status-warn cc-status-warn-text",
   },
   unavailable: {
     label: "Inactiva",
-    dotClass: "bg-red-400",
-    textClass: "text-red-700",
+    dotClass: "cc-status-crit-dot",
+    pillClass: "cc-status-crit cc-status-crit-text",
   },
   inconsistent: {
     label: "Revisión requerida",
-    dotClass: "bg-orange-400",
-    textClass: "text-orange-700",
+    dotClass: "cc-status-warn-dot",
+    pillClass: "cc-status-warn cc-status-warn-text",
   },
 };
 
@@ -41,105 +42,213 @@ export function BankAccountsList({
   onViewReserved,
   onEdit,
   onToggleStatus,
-  onDelete
+  onDelete,
 }: BankAccountsListProps) {
   if (accounts.length === 0) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100">
-          <Landmark className="h-6 w-6 text-slate-400" />
+      <SurfaceCard
+        title="Cuentas bancarias"
+        subtitle="Consulta el saldo real, reservado y disponible de cada cuenta"
+        icon={SystemIcons.bank}
+        iconTone="blue"
+      >
+        <div className="py-6 text-center">
+          <div className="mb-3 flex justify-center">
+            <IconBadge icon={SystemIcons.bank} tone="neutral" size="lg" />
+          </div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            Sin cuentas
+          </h3>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            No hay cuentas bancarias disponibles. Agrega una cuenta para operar.
+          </p>
         </div>
-        <h3 className="mt-4 text-sm font-semibold text-slate-900">
-          Sin cuentas
-        </h3>
-        <p className="mt-1 text-sm text-slate-500">
-          No hay cuentas bancarias disponibles.
-        </p>
-        <p className="text-sm text-slate-500">
-          Solicita al administrador que configure una cuenta.
-        </p>
-      </div>
+      </SurfaceCard>
     );
   }
 
   return (
-    <section>
-      <div className="mb-4">
-        <h2 className="text-lg font-semibold text-slate-900">
-          Cuentas bancarias
-        </h2>
-        <p className="mt-0.5 text-sm text-slate-500">
-          Consulta el saldo real, reservado y disponible de cada cuenta.
-        </p>
+    <SurfaceCard
+      title="Cuentas bancarias"
+      subtitle="Consulta el saldo real, reservado y disponible. Las cuentas con historial solo pueden editarse o desactivarse para conservar la auditoría."
+      icon={SystemIcons.bank}
+      iconTone="blue"
+      noPadding
+    >
+      {/* Desktop Table View */}
+      <div className="hidden overflow-x-auto lg:block">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-[var(--border)] bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-900/50 dark:text-slate-400">
+            <tr>
+              <th className="px-5 py-3.5">Banco</th>
+              <th className="px-4 py-3.5">Cuenta</th>
+              <th className="px-4 py-3.5 text-right">Saldo real</th>
+              <th className="px-4 py-3.5 text-right">Reservado</th>
+              <th className="px-4 py-3.5 text-right">Disponible</th>
+              <th className="w-32 px-4 py-3.5 text-center">Estado</th>
+              <th className="px-5 py-3.5 text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--border)]">
+            {accounts.map((account) => {
+              const reservedBalance = account.reservedOperations.reduce(
+                (sum, op) => sum + op.amount,
+                0,
+              );
+              const availableBalance = account.realBalance - reservedBalance;
+              const status = statusConfig[account.status];
+
+              return (
+                <tr
+                  key={account.id}
+                  className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-700/30"
+                >
+                  <td className="px-5 py-4">
+                    <div className="flex items-center gap-3">
+                      <IconBadge
+                        icon={SystemIcons.bank}
+                        tone={
+                          account.status === "unavailable"
+                            ? "neutral"
+                            : availableBalance <= 0
+                              ? "rose"
+                              : "blue"
+                        }
+                        size="md"
+                      />
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        {account.bankName}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-4 font-mono text-xs text-slate-500 dark:text-slate-400">
+                    {account.accountName}
+                  </td>
+                  <td className="px-4 py-4 text-right font-extrabold tabular-nums text-slate-900 dark:text-white">
+                    {formatCurrency(account.realBalance)}
+                  </td>
+                  <td className="px-4 py-4 text-right">
+                    <div className="flex flex-col items-end">
+                      <span className="font-extrabold tabular-nums text-amber-600 dark:text-amber-400">
+                        {formatCurrency(reservedBalance)}
+                      </span>
+                      {reservedBalance > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onViewReserved(account)}
+                          className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 dark:text-sky-400"
+                        >
+                          <Eye className="h-3 w-3" />
+                          Ver pendientes
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-4 py-4 text-right">
+                    <span
+                      className={`font-extrabold tabular-nums ${
+                        availableBalance <= 0
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-emerald-600 dark:text-emerald-400"
+                      }`}
+                    >
+                      {formatCurrency(availableBalance)}
+                    </span>
+                  </td>
+                  <td className="w-32 px-4 py-4 text-center">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${status.pillClass}`}
+                    >
+                      <span
+                        className={`inline-block h-1.5 w-1.5 rounded-full ${status.dotClass}`}
+                        aria-hidden="true"
+                      />
+                      {status.label}
+                    </span>
+                  </td>
+                  <td className="px-5 py-4 text-right">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onEdit(account)}
+                        className="btn-icon"
+                        aria-label={`Editar ${account.bankName}`}
+                        title="Editar cuenta"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleStatus(account)}
+                        className="btn-icon"
+                        aria-label={`Activar o desactivar ${account.bankName}`}
+                        title={
+                          account.status === "available"
+                            ? "Desactivar cuenta"
+                            : "Activar cuenta"
+                        }
+                      >
+                        {account.status === "available" ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                      {account.canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => onDelete(account)}
+                          className="inline-flex items-center justify-center rounded-lg p-2 text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-500/15"
+                          aria-label={`Eliminar ${account.bankName}`}
+                          title="Eliminar cuenta sin movimientos"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        {/* Desktop Table View */}
-        <div className="hidden overflow-x-auto lg:block">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-100 bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Banco</th>
-                <th className="px-4 py-3">Cuenta</th>
-                <th className="px-4 py-3 text-right">Saldo real</th>
-                <th className="px-4 py-3 text-right">Reservado</th>
-                <th className="px-4 py-3 text-right">Disponible</th>
-                <th className="px-4 py-3 w-32 text-center">Estado</th>
-                <th className="px-4 py-3 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {accounts.map((account) => {
-                const reservedBalance = account.reservedOperations.reduce(
-                  (sum, op) => sum + op.amount,
-                  0,
-                );
-                const availableBalance = account.realBalance - reservedBalance;
-                const status = statusConfig[account.status];
+      {/* Mobile View */}
+      <div className="divide-y divide-[var(--border)] lg:hidden">
+        {accounts.map((account) => {
+          const reservedBalance = account.reservedOperations.reduce(
+            (sum, op) => sum + op.amount,
+            0,
+          );
+          const availableBalance = account.realBalance - reservedBalance;
+          const status = statusConfig[account.status];
 
-                return (
-                  <tr key={account.id} className="transition-colors hover:bg-slate-50">
-                    <td className="px-4 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-                          <Landmark className="h-5 w-5" aria-hidden="true" />
-                        </div>
-                        <span className="font-semibold text-slate-900">
-                          {account.bankName}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 text-slate-500 font-mono text-xs">
-                      {account.accountName}
-                    </td>
-                    <td className="px-4 py-4 text-right font-semibold tabular-nums text-slate-900">
-                      {formatCurrency(account.realBalance)}
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      <div className="flex flex-col items-end">
-                        <span className="font-semibold tabular-nums text-amber-700">
-                          {formatCurrency(reservedBalance)}
-                        </span>
-                        {reservedBalance > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => onViewReserved(account)}
-                            className="mt-1 flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-600 font-medium"
-                          >
-                            <Eye className="h-3 w-3" />
-                            Ver pendientes
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      <span className={`font-semibold tabular-nums ${availableBalance <= 0 ? "text-red-600" : "text-emerald-700"}`}>
-                        {formatCurrency(availableBalance)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-4 w-32 text-center">
+          return (
+            <div
+              key={account.id}
+              className="p-4 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-700/30 sm:p-5"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <IconBadge
+                    icon={SystemIcons.bank}
+                    tone={
+                      account.status === "unavailable"
+                        ? "neutral"
+                        : availableBalance <= 0
+                          ? "rose"
+                          : "blue"
+                    }
+                    size="md"
+                  />
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        {account.bankName}
+                      </h3>
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${status.textClass} bg-white ring-1 ring-inset ring-slate-200`}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${status.pillClass}`}
                       >
                         <span
                           className={`inline-block h-1.5 w-1.5 rounded-full ${status.dotClass}`}
@@ -147,162 +256,103 @@ export function BankAccountsList({
                         />
                         {status.label}
                       </span>
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onEdit(account)}
-                          className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
-                          aria-label={`Editar ${account.bankName}`}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onToggleStatus(account)}
-                          className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
-                          aria-label={`Activar o desactivar ${account.bankName}`}
-                          title={account.status === "available" ? "Desactivar cuenta" : "Activar cuenta"}
-                        >
-                          {account.status === "available" ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDelete(account)}
-                          className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 text-red-600 hover:bg-red-50 hover:text-red-700 transition-colors"
-                          aria-label={`Eliminar ${account.bankName}`}
-                          title="Eliminar cuenta"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile View */}
-        <div className="divide-y divide-slate-100 lg:hidden">
-          {accounts.map((account) => {
-            const reservedBalance = account.reservedOperations.reduce(
-              (sum, op) => sum + op.amount,
-              0,
-            );
-            const availableBalance = account.realBalance - reservedBalance;
-            const status = statusConfig[account.status];
-
-            return (
-              <div key={account.id} className="p-4 sm:p-6 transition-colors hover:bg-slate-50">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-                      <Landmark className="h-5 w-5" aria-hidden="true" />
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-semibold text-slate-900">
-                          {account.bankName}
-                        </h3>
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${status.textClass} bg-white ring-1 ring-inset ring-slate-200`}
-                        >
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${status.dotClass}`}
-                            aria-hidden="true"
-                          />
-                          {status.label}
-                        </span>
-                      </div>
-                      <p className="font-mono text-xs text-slate-500 mt-0.5">
-                        {account.accountName}
-                      </p>
-                    </div>
+                    <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-slate-400">
+                      {account.accountName}
+                    </p>
                   </div>
+                </div>
 
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onEdit(account)}
-                      className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
-                      aria-label={`Editar ${account.bankName}`}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onToggleStatus(account)}
-                      className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
-                      aria-label={`Activar o desactivar ${account.bankName}`}
-                    >
-                      {account.status === "available" ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onEdit(account)}
+                    className="btn-icon"
+                    aria-label={`Editar ${account.bankName}`}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleStatus(account)}
+                    className="btn-icon"
+                    aria-label={`Activar o desactivar ${account.bankName}`}
+                  >
+                    {account.status === "available" ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                  {account.canDelete && (
                     <button
                       type="button"
                       onClick={() => onDelete(account)}
-                      className="inline-flex items-center justify-center p-1.5 rounded-lg bg-slate-100 text-red-600 hover:bg-red-50 hover:text-red-700 transition-colors"
+                      className="inline-flex items-center justify-center rounded-lg p-2 text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15"
                       aria-label={`Eliminar ${account.bankName}`}
+                      title="Eliminar cuenta sin movimientos"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </div>
+                  )}
                 </div>
-
-                <div className="mt-5 grid gap-3 grid-cols-3">
-                  <div>
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                      Real
-                    </p>
-                    <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                      {formatCurrency(account.realBalance)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                      Reservado
-                    </p>
-                    <p className="mt-1 text-sm font-semibold text-amber-700 tabular-nums">
-                      {formatCurrency(reservedBalance)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                      Disponible
-                    </p>
-                    <p
-                      className={`mt-1 text-sm font-semibold tabular-nums ${availableBalance <= 0 ? "text-red-600" : "text-emerald-700"}`}
-                    >
-                      {formatCurrency(availableBalance)}
-                    </p>
-                  </div>
-                </div>
-
-                {reservedBalance > 0 && (
-                  <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                    <p className="text-xs text-slate-500">
-                      <span className="font-medium text-slate-700">
-                        {account.reservedOperations.length}
-                      </span>{" "}
-                      pendientes
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => onViewReserved(account)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
-                    >
-                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                      Ver
-                    </button>
-                  </div>
-                )}
               </div>
-            );
-          })}
-        </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-2.5">
+                <div className="cc-panel-inset rounded-xl p-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Real
+                  </p>
+                  <p className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    {formatCurrency(account.realBalance)}
+                  </p>
+                </div>
+                <div className="cc-panel-inset rounded-xl p-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Reservado
+                  </p>
+                  <p className="mt-1 text-sm font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
+                    {formatCurrency(reservedBalance)}
+                  </p>
+                </div>
+                <div className="cc-panel-inset rounded-xl p-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Disponible
+                  </p>
+                  <p
+                    className={`mt-1 text-sm font-extrabold tabular-nums ${
+                      availableBalance <= 0
+                        ? "text-rose-600 dark:text-rose-400"
+                        : "text-emerald-600 dark:text-emerald-400"
+                    }`}
+                  >
+                    {formatCurrency(availableBalance)}
+                  </p>
+                </div>
+              </div>
+
+              {reservedBalance > 0 && (
+                <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-3">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                      {account.reservedOperations.length}
+                    </span>{" "}
+                    pendientes
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onViewReserved(account)}
+                    className="btn-secondary text-xs"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ver
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
-    </section>
+    </SurfaceCard>
   );
 }

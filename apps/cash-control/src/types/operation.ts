@@ -1,3 +1,5 @@
+import type { OtherMovementItem } from "@/lib/api-v2/types";
+import type { AdministrativeMovement } from "@/types/administrativeMovement";
 import type {
   AppliedCommissionSnapshot,
   CommissionLocation,
@@ -6,6 +8,29 @@ import type {
 import type { WithdrawalCommissionMode } from "@/types/withdrawal";
 
 export type OperationType = "deposito" | "retiro";
+
+export type HistoryOperationType =
+  | OperationType
+  | "otro_cobro_tienda"
+  | "otro_pago_tienda"
+  | "otro_ingreso"
+  | "otro_egreso"
+  | "fondo_ingreso"
+  | "fondo_egreso"
+  | "fondo_transferencia";
+
+export type HistoryTypeFilter =
+  | "todos"
+  | OperationType
+  | "otros"
+  | "otro_cobro_tienda"
+  | "otro_pago_tienda"
+  | "otro_ingreso"
+  | "otro_egreso"
+  | "fondos"
+  | "fondo_ingreso"
+  | "fondo_egreso"
+  | "fondo_transferencia";
 
 export type OperationStatus =
   | "completado"
@@ -27,7 +52,9 @@ export type OperationCorrectionSnapshot = {
   amount: number;
   commission: number;
   total: number;
+  folio?: string;
   bankFolio: string;
+  bankReference?: string;
   bankResourceId?: string;
   bankFrom?: string;
   bankTo?: string;
@@ -56,7 +83,9 @@ export type Operation = {
   type: OperationType;
   status: OperationStatus;
 
+  folio?: string;
   bankFolio: string;
+  bankReference?: string;
   amount: number;
   commission: number;
   total: number;
@@ -73,6 +102,7 @@ export type Operation = {
 
   destinationReference?: string;
   destinationAccountLast4?: string;
+  whatsappLast4?: string;
   deliveryMethod?: "bank-transfer" | "cash-deposit";
   withdrawalCommissionMode?: WithdrawalCommissionMode;
   customerCashReceived?: number;
@@ -99,3 +129,15 @@ export type Operation = {
   clarifications?: OperationClarification[];
   corrections?: OperationCorrection[];
 };
+
+export type HistoryOperation = Omit<Operation, "type"> & {
+  type: HistoryOperationType;
+  otherMovement?: OtherMovementItem;
+  administrativeMovement?: AdministrativeMovement;
+};
+
+export function isClientOperation(
+  operation: HistoryOperation,
+): operation is Operation {
+  return operation.type === "deposito" || operation.type === "retiro";
+}

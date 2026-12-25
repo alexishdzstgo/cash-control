@@ -1,4 +1,9 @@
-import { CheckCircle2, Clock3, XCircle, CheckCheck } from "lucide-react";
+import {
+  CheckCheck,
+  CheckCircle2,
+  Clock3,
+  XCircle,
+} from "@/components/system/icons";
 import { Badge } from "@/components/ui/badge";
 import type { OperationStatus } from "@/types/operation";
 
@@ -36,9 +41,7 @@ const statusConfig = {
   }
 >;
 
-export function OperationStatusBadge({
-  status,
-}: OperationStatusBadgeProps) {
+export function OperationStatusBadge({ status }: OperationStatusBadgeProps) {
   const config = statusConfig[status];
   const Icon = config.icon;
 

@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedOwner } from "@/lib/api-v2/server/auth";
+import {
+  createOperatorSessionToken,
+  getAuthenticatedOwner,
+  OPERATOR_SESSION_COOKIE,
+} from "@/lib/api-v2/server/auth";
 import { getV2LocalPool } from "@/lib/api-v2/server/db";
+import {
+  consumeRateLimit,
+  getClientIp,
+  resetRateLimit,
+} from "@/lib/api-v2/server/rateLimit";
 import type { V2ApiResponse, VerifyMemberPinResult } from "@/lib/api-v2/types";
 
 const UUID_REGEX =
@@ -52,9 +61,27 @@ export async function POST(
       );
     }
 
+    const rateKey = `pin:${ownerSession.businessId}:${memberId}:${getClientIp(request)}`;
+    const rate = consumeRateLimit(rateKey, {
+      maxAttempts: 8,
+      windowMs: 5 * 60 * 1000,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "RATE_LIMITED",
+          message: `Demasiados intentos de PIN. Intenta nuevamente en ${rate.retryAfterSeconds} segundos.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
+      );
+    }
+
     const pool = getV2LocalPool();
 
-    // Invocar función de PostgreSQL fn_verify_member_pin en cash_control_test
     const pinRes = await pool.query(
       "SELECT public.fn_verify_member_pin($1, $2, $3) AS valid;",
       [ownerSession.businessId, memberId, pin],
@@ -75,6 +102,8 @@ export async function POST(
       );
     }
 
+    resetRateLimit(rateKey);
+
     // Obtener detalles del miembro autenticado
     const memberRes = await pool.query(
       "SELECT id, full_name, role FROM public.business_members WHERE id = $1 AND business_id = $2 AND status = 'active';",
@@ -83,7 +112,7 @@ export async function POST(
 
     const memberRow = memberRes.rows[0];
 
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         ok: true as const,
         data: {
@@ -95,6 +124,29 @@ export async function POST(
       },
       { status: 200 },
     );
+
+    if (memberRow?.id && memberRow?.role) {
+      const normalizedRole =
+        memberRow.role === "owner" || memberRow.role === "manager"
+          ? memberRow.role
+          : "cashier";
+      const operatorToken = createOperatorSessionToken({
+        businessId: ownerSession.businessId,
+        memberId: memberRow.id,
+        memberRole: normalizedRole,
+      });
+      response.cookies.set({
+        name: OPERATOR_SESSION_COOKIE,
+        value: operatorToken,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 16 * 60 * 60,
+      });
+    }
+
+    return response;
   } catch (error: unknown) {
     const message =
       error instanceof Error ? error.message : "Error al verificar PIN.";

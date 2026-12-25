@@ -1,8 +1,8 @@
 "use client";
 
-import { Save, Settings2, X } from "lucide-react";
 import { type Dispatch, type SetStateAction, useState } from "react";
 import { ModalSection, ModalShell } from "@/components/shared/ModalShell";
+import { Save, Settings2, X } from "@/components/system/icons";
 import type {
   FinancialAlertConfig,
   FinancialResourceView,
@@ -69,7 +69,7 @@ export function AlertConfigurationSummary({
       {isOpen && (
         <ModalShell
           title="Configurar alertas"
-          description="Ajusta umbrales operativos temporales. Esta configuración vive en memoria hasta conectar persistencia."
+          description="Ajusta los umbrales operativos de Caja 1 y bancos. Los cambios se guardan automáticamente en el negocio."
           onClose={() => setIsOpen(false)}
           maxWidth="xl"
           footer={
@@ -96,7 +96,7 @@ export function AlertConfigurationSummary({
           <div className="space-y-4">
             <ModalSection>
               <h3 className="text-sm font-semibold uppercase text-surface-text-label">
-                Caja física
+                Caja 1
               </h3>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <NumberField
@@ -265,14 +265,14 @@ function NumberField({
     <label className="block" {...getValidationFieldProps(validationKey)}>
       <span className="cc-form-label text-sm font-semibold">{label}</span>
       <div
-        className={`mt-2 flex items-center rounded-lg border bg-white focus-within:ring-3 ${
+        className={`mt-2 flex items-center rounded-xl border bg-white dark:bg-slate-900 focus-within:ring-2 ${
           error
-            ? "border-red-300 focus-within:border-red-500 focus-within:ring-red-500/15"
-            : "border-surface-border focus-within:border-primary-blue focus-within:ring-primary-blue/15"
+            ? "border-rose-300 focus-within:border-rose-500 focus-within:ring-rose-500/20 dark:border-rose-500/50"
+            : "border-slate-200 focus-within:border-blue-500 focus-within:ring-blue-500/20 dark:border-slate-700"
         }`}
       >
         {prefix && (
-          <span className="pl-3 text-sm font-semibold text-surface-text-secondary">
+          <span className="pl-3 text-sm font-semibold text-slate-400 dark:text-slate-500">
             {prefix}
           </span>
         )}
@@ -282,18 +282,21 @@ function NumberField({
           step="0.01"
           value={value}
           onChange={(event) => onChange(Number(event.target.value))}
-          className="min-h-10 w-full rounded-lg bg-white px-3 text-sm font-semibold text-surface-text-primary outline-none"
+          className="min-h-10 w-full rounded-xl bg-transparent px-3 text-sm font-semibold text-slate-900 dark:text-white outline-none tabular-nums"
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
         />
       </div>
       {error && (
-        <p id={errorId} className="mt-1 text-xs font-medium text-red-600">
+        <p
+          id={errorId}
+          className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400"
+        >
           {error}
         </p>
       )}
       {helpText && !error && (
-        <p className="mt-1 text-xs leading-5 text-surface-text-secondary">
+        <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
           {helpText}
         </p>
       )}
@@ -428,20 +431,20 @@ function TrackingSwitch({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-4 rounded-lg border border-surface-border bg-white px-3 py-2 text-left transition hover:border-surface-border-strong"
+      className="cc-panel-inset flex w-full items-center justify-between gap-4 rounded-xl px-3.5 py-2.5 text-left transition hover:border-slate-300 dark:hover:border-slate-600"
     >
       <span>
-        <span className="block text-sm font-semibold text-surface-text-primary">
+        <span className="block text-sm font-semibold text-slate-900 dark:text-white">
           Controlar movimientos visibles
         </span>
-        <span className="mt-0.5 block text-xs leading-5 text-surface-text-secondary">
+        <span className="mt-0.5 block text-xs leading-5 text-slate-500 dark:text-slate-400">
           Activa alertas cuando esta cuenta se acerque al límite consultable en
           la app del banco.
         </span>
       </span>
       <span
         className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-          checked ? "bg-primary-blue" : "bg-slate-300"
+          checked ? "bg-blue-600" : "bg-slate-300 dark:bg-slate-600"
         }`}
       >
         <span

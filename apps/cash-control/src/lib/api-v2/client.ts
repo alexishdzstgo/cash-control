@@ -10,30 +10,62 @@
  * 3. Normaliza las respuestas y errores para consumo directo por la interfaz.
  */
 
+import type { CommissionRule } from "@/types/commission";
+import type { Operation } from "@/types/operation";
+import type { Shift } from "@/types/shift";
 import { normalizeV2Error } from "./errors";
+import { emitSessionAuthEvent } from "./sessionEvents";
 import type {
+  AddOperationClarificationParams,
+  AddOperationClarificationResult,
   AdministrativeMovementResult,
+  AlertSettingsData,
+  BusinessGeneralSettingsData,
   BusinessMemberItem,
+  CapitalMonitorData,
   CloseShiftParams,
   CloseShiftResult,
   CorrectOperationParams,
   CorrectOperationResult,
+  CreateBankAccountParams,
+  CreateBusinessMemberParams,
+  CreateCommissionRuleParams,
   CustomerOperationResult,
+  DeliverPendingWithdrawalParams,
+  DeliverPendingWithdrawalResult,
+  EditOtherMovementParams,
+  EditOtherMovementResult,
   JoinShiftParams,
   JoinShiftResult,
   OpenShiftParams,
   OpenShiftResult,
+  OtherMovementItem,
   OwnerLoginParams,
   OwnerLoginResult,
   OwnerSessionInfo,
   PerformCutParams,
   PerformCutResult,
+  ReceiptSettingsData,
   RegisterAdministrativeMovementParams,
   RegisterCustomerOperationParams,
+  RegisterOtherMovementParams,
+  RegisterOtherMovementResult,
+  RegisterPendingWithdrawalParams,
+  RegisterPendingWithdrawalResult,
+  ReportPeriodPreset,
+  ReportsSummaryData,
   ResolveIncidenceParams,
   ResolveIncidenceResult,
+  ReverseOtherMovementParams,
+  ReverseOtherMovementResult,
+  ShiftBankMovementsData,
   ShiftStatusResult,
   TreasuryResourceItem,
+  UpdateBankAccountParams,
+  UpdateBusinessMemberParams,
+  UpdateCommissionRuleParams,
+  UpdateOwnCredentialsParams,
+  V2AdministrativeMovementItem,
   V2ApiResponse,
   VerifyMemberPinParams,
   VerifyMemberPinResult,
@@ -63,6 +95,51 @@ function validateParams(params: {
   return null;
 }
 
+const AUTH_EXPIRY_SKIP_PREFIXES = [
+  "/api/v2/auth/login",
+  "/api/v2/auth/logout",
+  "/api/v2/workstation/verify-pin",
+];
+
+async function v2Fetch(input: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(input, init);
+  if (
+    res.status === 401 &&
+    !AUTH_EXPIRY_SKIP_PREFIXES.some((prefix) => input.startsWith(prefix))
+  ) {
+    try {
+      const cloned = (await res.clone().json()) as {
+        ok?: boolean;
+        code?: string;
+        message?: string;
+      } | null;
+      if (cloned && cloned.ok === false) {
+        if (
+          cloned.code === "OPERATIONAL_SESSION_EXPIRED" ||
+          cloned.code === "OPERATIONAL_SESSION_REVOKED" ||
+          cloned.code === "AUTH_REQUIRED"
+        ) {
+          emitSessionAuthEvent({
+            kind: "operator_expired",
+            code: cloned.code,
+            message: cloned.message,
+          });
+        } else if (cloned.code === "UNAUTHORIZED") {
+          emitSessionAuthEvent({
+            kind: "owner_expired",
+            code: cloned.code,
+            message: cloned.message,
+          });
+        }
+      }
+    } catch {
+      // Si el cuerpo no es JSON, igualmente notificar vencimiento web
+      emitSessionAuthEvent({ kind: "owner_expired", code: "UNAUTHORIZED" });
+    }
+  }
+  return res;
+}
+
 export const v2Client = {
   /**
    * Apertura de turno con PIN inicial y emisión de token de terminal.
@@ -76,7 +153,7 @@ export const v2Client = {
     }
 
     try {
-      const res = await fetch("/api/v2/shift/open", {
+      const res = await v2Fetch("/api/v2/shift/open", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
@@ -101,7 +178,7 @@ export const v2Client = {
     }
 
     try {
-      const res = await fetch("/api/v2/shift/join", {
+      const res = await v2Fetch("/api/v2/shift/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
@@ -126,7 +203,7 @@ export const v2Client = {
     }
 
     try {
-      const res = await fetch("/api/v2/shift/close", {
+      const res = await v2Fetch("/api/v2/shift/close", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
@@ -153,7 +230,7 @@ export const v2Client = {
         headers["x-terminal-session"] = sessionToken;
       }
 
-      const res = await fetch(
+      const res = await v2Fetch(
         `/api/v2/shift/status?businessId=${encodeURIComponent(businessId)}&workstationId=${encodeURIComponent(workstationId)}`,
         { method: "GET", headers },
       );
@@ -214,7 +291,7 @@ export const v2Client = {
         headers["x-terminal-session"] = params.sessionToken;
       }
 
-      const res = await fetch("/api/v2/operations/customer", {
+      const res = await v2Fetch("/api/v2/operations/customer", {
         method: "POST",
         headers,
         body: JSON.stringify(params),
@@ -227,19 +304,47 @@ export const v2Client = {
   },
 
   /**
+   * Lista los movimientos administrativos registrados en PostgreSQL v2.
+   */
+  async getAdministrativeMovements(params?: {
+    shiftId?: string;
+    limit?: number;
+  }): Promise<V2ApiResponse<V2AdministrativeMovementItem[]>> {
+    try {
+      const search = new URLSearchParams();
+      if (params?.shiftId) {
+        search.set("shiftId", params.shiftId);
+      }
+      if (params?.limit) {
+        search.set("limit", String(params.limit));
+      }
+      const query = search.toString();
+      const res = await v2Fetch(
+        `/api/v2/operations/administrative${query ? `?${query}` : ""}`,
+        { cache: "no-store" },
+      );
+      return (await res.json()) as V2ApiResponse<
+        V2AdministrativeMovementItem[]
+      >;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
    * Registra un movimiento administrativo (traslado interno, gasto, aportación, retiro o ajuste).
    */
   async registerAdministrativeMovement(
     params: RegisterAdministrativeMovementParams,
   ): Promise<V2ApiResponse<AdministrativeMovementResult>> {
-    if (!params.businessId || !UUID_REGEX.test(params.businessId)) {
+    if (params.businessId && !UUID_REGEX.test(params.businessId)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
         message: "businessId debe ser un UUID válido.",
       };
     }
-    if (!params.workstationId || !UUID_REGEX.test(params.workstationId)) {
+    if (params.workstationId && !UUID_REGEX.test(params.workstationId)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
@@ -269,7 +374,7 @@ export const v2Client = {
         headers["x-terminal-session"] = params.sessionToken;
       }
 
-      const res = await fetch("/api/v2/operations/administrative", {
+      const res = await v2Fetch("/api/v2/operations/administrative", {
         method: "POST",
         headers,
         body: JSON.stringify(params),
@@ -282,19 +387,112 @@ export const v2Client = {
   },
 
   /**
+   * Lista las operaciones de clientes (depósitos, retiros, retiros pendientes, correcciones y aclaraciones) desde PostgreSQL v2.
+   */
+  async getOperations(params?: {
+    limit?: number;
+  }): Promise<V2ApiResponse<Operation[]>> {
+    try {
+      const search = new URLSearchParams();
+      if (params?.limit) {
+        search.set("limit", String(params.limit));
+      }
+      const query = search.toString();
+      const res = await v2Fetch(
+        `/api/v2/operations${query ? `?${query}` : ""}`,
+        {
+          cache: "no-store",
+        },
+      );
+      return (await res.json()) as V2ApiResponse<Operation[]>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Registra un retiro pendiente de entrega (Etapa 1 V2: entra al banco y aparta efectivo en caja).
+   */
+  async registerPendingWithdrawal(
+    params: RegisterPendingWithdrawalParams,
+  ): Promise<V2ApiResponse<RegisterPendingWithdrawalResult>> {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (params.sessionToken) {
+        headers["x-terminal-session"] = params.sessionToken;
+      }
+      const res = await v2Fetch("/api/v2/operations/pending-withdrawal", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(params),
+      });
+      return (await res.json()) as V2ApiResponse<RegisterPendingWithdrawalResult>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Entrega un retiro pendiente (Etapa 2 V2: entrega efectivo físico, liquida apartado y reconoce comisión).
+   */
+  async deliverPendingWithdrawal(
+    params: DeliverPendingWithdrawalParams,
+  ): Promise<V2ApiResponse<DeliverPendingWithdrawalResult>> {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (params.sessionToken) {
+        headers["x-terminal-session"] = params.sessionToken;
+      }
+      const res = await v2Fetch(
+        "/api/v2/operations/pending-withdrawal/deliver",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(params),
+        },
+      );
+      return (await res.json()) as V2ApiResponse<DeliverPendingWithdrawalResult>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Registra una aclaración operativa inmutable vinculada a una operación de cliente.
+   */
+  async addOperationClarification(
+    params: AddOperationClarificationParams,
+  ): Promise<V2ApiResponse<AddOperationClarificationResult>> {
+    try {
+      const res = await v2Fetch("/api/v2/operations/clarification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      return (await res.json()) as V2ApiResponse<AddOperationClarificationResult>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
    * Registra una corrección de operación con reversión espejo y reemplazo.
    */
   async correctOperation(
     params: CorrectOperationParams,
   ): Promise<V2ApiResponse<CorrectOperationResult>> {
-    if (!params.businessId || !UUID_REGEX.test(params.businessId)) {
+    if (params.businessId && !UUID_REGEX.test(params.businessId)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
         message: "businessId debe ser un UUID válido.",
       };
     }
-    if (!params.workstationId || !UUID_REGEX.test(params.workstationId)) {
+    if (params.workstationId && !UUID_REGEX.test(params.workstationId)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
@@ -334,7 +532,7 @@ export const v2Client = {
         headers["x-terminal-session"] = params.sessionToken;
       }
 
-      const res = await fetch("/api/v2/operations/correction", {
+      const res = await v2Fetch("/api/v2/operations/correction", {
         method: "POST",
         headers,
         body: JSON.stringify(params),
@@ -382,7 +580,7 @@ export const v2Client = {
         headers["x-terminal-session"] = params.sessionToken;
       }
 
-      const res = await fetch("/api/v2/shift/cut", {
+      const res = await v2Fetch("/api/v2/shift/cut", {
         method: "POST",
         headers,
         body: JSON.stringify(params),
@@ -400,14 +598,14 @@ export const v2Client = {
   async resolveIncidence(
     params: ResolveIncidenceParams,
   ): Promise<V2ApiResponse<ResolveIncidenceResult>> {
-    if (!params.businessId || !UUID_REGEX.test(params.businessId)) {
+    if (params.businessId && !UUID_REGEX.test(params.businessId)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
         message: "businessId debe ser un UUID válido.",
       };
     }
-    if (!params.workstationId || !UUID_REGEX.test(params.workstationId)) {
+    if (params.workstationId && !UUID_REGEX.test(params.workstationId)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
@@ -447,7 +645,7 @@ export const v2Client = {
         headers["x-terminal-session"] = params.sessionToken;
       }
 
-      const res = await fetch("/api/v2/shift/incident", {
+      const res = await v2Fetch("/api/v2/shift/incident", {
         method: "POST",
         headers,
         body: JSON.stringify(params),
@@ -466,7 +664,7 @@ export const v2Client = {
     params: OwnerLoginParams,
   ): Promise<V2ApiResponse<OwnerLoginResult>> {
     try {
-      const res = await fetch("/api/v2/auth/login", {
+      const res = await v2Fetch("/api/v2/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
@@ -483,7 +681,7 @@ export const v2Client = {
    */
   async getOwnerSession(): Promise<V2ApiResponse<OwnerSessionInfo | null>> {
     try {
-      const res = await fetch("/api/v2/auth/session", {
+      const res = await v2Fetch("/api/v2/auth/session", {
         method: "GET",
       });
 
@@ -498,7 +696,7 @@ export const v2Client = {
    */
   async logoutOwner(): Promise<V2ApiResponse<{ loggedOut: boolean }>> {
     try {
-      const res = await fetch("/api/v2/auth/logout", {
+      const res = await v2Fetch("/api/v2/auth/logout", {
         method: "POST",
       });
 
@@ -509,15 +707,82 @@ export const v2Client = {
   },
 
   /**
-   * Consulta exclusivamente los miembros registrados en la empresa del dueño autenticado.
+   * Consulta los miembros registrados en la empresa del dueño autenticado.
    */
-  async getBusinessMembers(): Promise<V2ApiResponse<BusinessMemberItem[]>> {
+  async getBusinessMembers(options?: {
+    includeInactive?: boolean;
+  }): Promise<V2ApiResponse<BusinessMemberItem[]>> {
     try {
-      const res = await fetch("/api/v2/business/members", {
+      const qs = options?.includeInactive ? "?includeInactive=true" : "";
+      const res = await v2Fetch(`/api/v2/business/members${qs}`, {
         method: "GET",
       });
 
       return (await res.json()) as V2ApiResponse<BusinessMemberItem[]>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Crea un nuevo usuario (Co-Dueño/Administrador o Cajero) en PostgreSQL V2.
+   */
+  async createBusinessMember(
+    params: CreateBusinessMemberParams,
+  ): Promise<V2ApiResponse<BusinessMemberItem>> {
+    try {
+      const res = await v2Fetch("/api/v2/business/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+
+      return (await res.json()) as V2ApiResponse<BusinessMemberItem>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Edita datos, rol, PIN, acceso web o estado de un usuario en PostgreSQL V2.
+   */
+  async updateBusinessMember(
+    memberId: string,
+    params: UpdateBusinessMemberParams,
+  ): Promise<V2ApiResponse<BusinessMemberItem>> {
+    try {
+      const res = await v2Fetch(
+        `/api/v2/business/members/${encodeURIComponent(memberId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(params),
+        },
+      );
+
+      return (await res.json()) as V2ApiResponse<BusinessMemberItem>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Actualiza correo electrónico, contraseña y/o PIN del dueño o co-dueño autenticado.
+   */
+  async updateOwnCredentials(
+    params: UpdateOwnCredentialsParams,
+  ): Promise<V2ApiResponse<{ updated: boolean; email: string }>> {
+    try {
+      const res = await v2Fetch("/api/v2/auth/account", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+
+      return (await res.json()) as V2ApiResponse<{
+        updated: boolean;
+        email: string;
+      }>;
     } catch (err) {
       return normalizeV2Error(err);
     }
@@ -530,7 +795,7 @@ export const v2Client = {
     params: VerifyMemberPinParams,
   ): Promise<V2ApiResponse<VerifyMemberPinResult>> {
     try {
-      const res = await fetch("/api/v2/workstation/verify-pin", {
+      const res = await v2Fetch("/api/v2/workstation/verify-pin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
@@ -545,13 +810,425 @@ export const v2Client = {
   /**
    * Consulta los recursos de tesorería (cajas físicas y cuentas bancarias) de la empresa autenticada.
    */
-  async getTreasuryResources(): Promise<V2ApiResponse<TreasuryResourceItem[]>> {
+  async getTreasuryResources(options?: {
+    includeInactive?: boolean;
+  }): Promise<V2ApiResponse<TreasuryResourceItem[]>> {
     try {
-      const res = await fetch("/api/v2/treasury/resources", {
+      const qs = options?.includeInactive ? "?includeInactive=true" : "";
+      const res = await v2Fetch(`/api/v2/treasury/resources${qs}`, {
         method: "GET",
       });
 
       return (await res.json()) as V2ApiResponse<TreasuryResourceItem[]>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Crea una cuenta bancaria en PostgreSQL V2 (con asiento de capital inicial si saldo > $0).
+   */
+  async createBankAccount(
+    params: CreateBankAccountParams,
+  ): Promise<V2ApiResponse<TreasuryResourceItem>> {
+    try {
+      const res = await v2Fetch("/api/v2/treasury/resources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+
+      return (await res.json()) as V2ApiResponse<TreasuryResourceItem>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Edita nombre, últimos 4 dígitos o estado (activa/inactiva) de una cuenta bancaria V2.
+   */
+  async updateBankAccount(
+    resourceId: string,
+    params: UpdateBankAccountParams,
+  ): Promise<V2ApiResponse<TreasuryResourceItem>> {
+    try {
+      const res = await v2Fetch(
+        `/api/v2/treasury/resources/${encodeURIComponent(resourceId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(params),
+        },
+      );
+
+      return (await res.json()) as V2ApiResponse<TreasuryResourceItem>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Elimina una cuenta bancaria V2 únicamente si nunca ha tenido movimientos ni saldo.
+   */
+  async deleteBankAccount(
+    resourceId: string,
+  ): Promise<V2ApiResponse<{ deleted: boolean; id: string }>> {
+    try {
+      const res = await v2Fetch(
+        `/api/v2/treasury/resources/${encodeURIComponent(resourceId)}`,
+        {
+          method: "DELETE",
+        },
+      );
+
+      return (await res.json()) as V2ApiResponse<{
+        deleted: boolean;
+        id: string;
+      }>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta los movimientos bancarios del turno para conciliación de tres fuentes.
+   */
+  async getShiftBankMovements(
+    shiftId: string,
+    resourceId: string,
+  ): Promise<V2ApiResponse<ShiftBankMovementsData>> {
+    try {
+      const res = await v2Fetch(
+        `/api/v2/shift/bank-movements?shiftId=${encodeURIComponent(shiftId)}&resourceId=${encodeURIComponent(resourceId)}`,
+        {
+          method: "GET",
+        },
+      );
+
+      return (await res.json()) as V2ApiResponse<ShiftBankMovementsData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta el resumen de ganancias, actividad operativa, incidencias e historial de cortes (Dueño).
+   */
+  async getReportsSummary(params: {
+    preset: ReportPeriodPreset;
+    from?: string;
+    to?: string;
+  }): Promise<V2ApiResponse<ReportsSummaryData>> {
+    try {
+      const qs = new URLSearchParams({ preset: params.preset });
+      if (params.from) qs.set("from", params.from);
+      if (params.to) qs.set("to", params.to);
+
+      const res = await v2Fetch(`/api/v2/reports/summary?${qs.toString()}`, {
+        method: "GET",
+      });
+
+      return (await res.json()) as V2ApiResponse<ReportsSummaryData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Lista las reglas de comisión desde PostgreSQL v2.
+   */
+  async getCommissionRules(): Promise<V2ApiResponse<CommissionRule[]>> {
+    try {
+      const res = await v2Fetch("/api/v2/commissions", { cache: "no-store" });
+      return (await res.json()) as V2ApiResponse<CommissionRule[]>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Crea una nueva regla de comisión (con soporte atómico de reemplazo) en PostgreSQL v2.
+   */
+  async createCommissionRule(
+    params: CreateCommissionRuleParams,
+  ): Promise<V2ApiResponse<CommissionRule>> {
+    try {
+      const res = await v2Fetch("/api/v2/commissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      return (await res.json()) as V2ApiResponse<CommissionRule>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Actualiza o activa/desactiva una regla de comisión en PostgreSQL v2.
+   */
+  async updateCommissionRule(
+    id: string,
+    params: UpdateCommissionRuleParams,
+  ): Promise<V2ApiResponse<CommissionRule>> {
+    try {
+      const res = await v2Fetch(
+        `/api/v2/commissions/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(params),
+        },
+      );
+      return (await res.json()) as V2ApiResponse<CommissionRule>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Elimina una regla de comisión nunca aplicada en PostgreSQL v2.
+   */
+  async deleteCommissionRule(
+    id: string,
+  ): Promise<V2ApiResponse<{ success: boolean; deletedId: string }>> {
+    try {
+      const res = await v2Fetch(
+        `/api/v2/commissions/${encodeURIComponent(id)}`,
+        {
+          method: "DELETE",
+        },
+      );
+      return (await res.json()) as V2ApiResponse<{
+        success: boolean;
+        deletedId: string;
+      }>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Lista los turnos (abiertos y cerrados con su corte) desde PostgreSQL v2.
+   */
+  async getShifts(): Promise<V2ApiResponse<Shift[]>> {
+    try {
+      const res = await v2Fetch("/api/v2/shifts", { cache: "no-store" });
+      return (await res.json()) as V2ApiResponse<Shift[]>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta los movimientos del módulo "Otros" (ingresos y egresos sin comisión).
+   */
+  async getOtherMovements(options?: {
+    limit?: number;
+    includeReplaced?: boolean;
+  }): Promise<V2ApiResponse<OtherMovementItem[]>> {
+    try {
+      const qs = new URLSearchParams();
+      if (options?.limit) qs.set("limit", String(options.limit));
+      if (options?.includeReplaced) qs.set("includeReplaced", "true");
+      const query = qs.toString();
+      const res = await v2Fetch(
+        `/api/v2/other-movements${query ? `?${query}` : ""}`,
+        { cache: "no-store" },
+      );
+      return (await res.json()) as V2ApiResponse<OtherMovementItem[]>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Registra un ingreso o egreso sin comisión en el módulo "Otros".
+   */
+  async registerOtherMovement(
+    params: RegisterOtherMovementParams,
+  ): Promise<V2ApiResponse<RegisterOtherMovementResult>> {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (params.sessionToken) {
+        headers["x-terminal-session"] = params.sessionToken;
+      }
+      const res = await v2Fetch("/api/v2/other-movements", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(params),
+      });
+      return (await res.json()) as V2ApiResponse<RegisterOtherMovementResult>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Edita (reversión espejo + reemplazo atómico) un movimiento de "Otros" del turno abierto.
+   */
+  async editOtherMovement(
+    id: string,
+    params: EditOtherMovementParams,
+  ): Promise<V2ApiResponse<EditOtherMovementResult>> {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (params.sessionToken) {
+        headers["x-terminal-session"] = params.sessionToken;
+      }
+      const res = await v2Fetch(
+        `/api/v2/other-movements/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify(params),
+        },
+      );
+      return (await res.json()) as V2ApiResponse<EditOtherMovementResult>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Revierte (asiento espejo inverso) un movimiento de "Otros" del turno abierto.
+   */
+  async reverseOtherMovement(
+    id: string,
+    params: ReverseOtherMovementParams,
+  ): Promise<V2ApiResponse<ReverseOtherMovementResult>> {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (params.sessionToken) {
+        headers["x-terminal-session"] = params.sessionToken;
+      }
+      const res = await v2Fetch(
+        `/api/v2/other-movements/${encodeURIComponent(id)}/reverse`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(params),
+        },
+      );
+      return (await res.json()) as V2ApiResponse<ReverseOtherMovementResult>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta la configuración de plantilla de comprobantes del negocio.
+   */
+  async getReceiptSettings(): Promise<V2ApiResponse<ReceiptSettingsData>> {
+    try {
+      const res = await v2Fetch("/api/v2/receipts/settings", {
+        method: "GET",
+      });
+      return (await res.json()) as V2ApiResponse<ReceiptSettingsData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Guarda la configuración de plantilla de comprobantes del negocio.
+   */
+  async saveReceiptSettings(
+    params: ReceiptSettingsData,
+  ): Promise<V2ApiResponse<ReceiptSettingsData>> {
+    try {
+      const res = await v2Fetch("/api/v2/receipts/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      return (await res.json()) as V2ApiResponse<ReceiptSettingsData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta los umbrales de alertas financieras guardados del negocio.
+   */
+  async getAlertSettings(): Promise<V2ApiResponse<AlertSettingsData>> {
+    try {
+      const res = await v2Fetch("/api/v2/alerts/settings", {
+        method: "GET",
+      });
+      return (await res.json()) as V2ApiResponse<AlertSettingsData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Guarda los umbrales de alertas financieras del negocio en PostgreSQL.
+   */
+  async saveAlertSettings(
+    config: NonNullable<AlertSettingsData["config"]>,
+  ): Promise<V2ApiResponse<AlertSettingsData>> {
+    try {
+      const res = await v2Fetch("/api/v2/alerts/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config }),
+      });
+      return (await res.json()) as V2ApiResponse<AlertSettingsData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta la configuración general del negocio desde PostgreSQL.
+   */
+  async getBusinessSettings(): Promise<
+    V2ApiResponse<BusinessGeneralSettingsData>
+  > {
+    try {
+      const res = await v2Fetch("/api/v2/settings", {
+        method: "GET",
+      });
+      return (await res.json()) as V2ApiResponse<BusinessGeneralSettingsData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Guarda la configuración general del negocio en PostgreSQL.
+   */
+  async saveBusinessSettings(
+    settings: BusinessGeneralSettingsData["settings"],
+  ): Promise<V2ApiResponse<BusinessGeneralSettingsData>> {
+    try {
+      const res = await v2Fetch("/api/v2/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ settings }),
+      });
+      return (await res.json()) as V2ApiResponse<BusinessGeneralSettingsData>;
+    } catch (err) {
+      return normalizeV2Error(err);
+    }
+  },
+
+  /**
+   * Consulta la evolución cronológica del capital del turno actual (o último cerrado).
+   */
+  async getCapitalMonitor(): Promise<V2ApiResponse<CapitalMonitorData>> {
+    try {
+      const res = await v2Fetch("/api/v2/dashboard/capital-monitor", {
+        method: "GET",
+      });
+      return (await res.json()) as V2ApiResponse<CapitalMonitorData>;
     } catch (err) {
       return normalizeV2Error(err);
     }

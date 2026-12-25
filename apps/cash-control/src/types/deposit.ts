@@ -6,6 +6,7 @@ export type DepositFormData = {
   receiverName: string;
   emissionBank: string;
   destinationAccountLast4: string;
+  whatsappLast4: string;
   observations: string;
 };
 
@@ -15,5 +16,6 @@ export const initialDepositFormData: DepositFormData = {
   receiverName: "",
   emissionBank: "",
   destinationAccountLast4: "",
+  whatsappLast4: "",
   observations: "",
 };

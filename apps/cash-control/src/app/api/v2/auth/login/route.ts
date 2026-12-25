@@ -1,15 +1,25 @@
 import { NextResponse } from "next/server";
 import {
+  createOperatorSessionToken,
   createOwnerSessionToken,
+  OPERATOR_SESSION_COOKIE,
   OWNER_SESSION_COOKIE,
   verifyPassword,
 } from "@/lib/api-v2/server/auth";
 import { getV2LocalPool } from "@/lib/api-v2/server/db";
+import {
+  consumeRateLimit,
+  getClientIp,
+  resetRateLimit,
+} from "@/lib/api-v2/server/rateLimit";
 import type {
   OwnerLoginParams,
   OwnerLoginResult,
   V2ApiResponse,
 } from "@/lib/api-v2/types";
+
+const GENERIC_AUTH_ERROR =
+  "Credenciales inválidas. Correo o contraseña incorrectos.";
 
 export async function POST(
   request: Request,
@@ -40,41 +50,80 @@ export async function POST(
       );
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+    const rateKey = `login:${getClientIp(request)}:${normalizedEmail}`;
+    const rate = consumeRateLimit(rateKey, {
+      maxAttempts: 10,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "RATE_LIMITED",
+          message: `Demasiados intentos de inicio de sesión. Intenta nuevamente en ${rate.retryAfterSeconds} segundos.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
+      );
+    }
+
     const pool = getV2LocalPool();
 
-    // Consultar usuario en auth.users y su empresa asociada
-    const query = `
-      SELECT 
-        u.id AS owner_user_id,
+    // 1. Buscar primero si corresponde al Dueño titular de una empresa activa
+    const ownerQuery = `
+      SELECT
+        u.id AS web_auth_user_id,
+        b.owner_user_id AS owner_user_id,
         u.email,
         u.encrypted_password,
         b.id AS business_id,
         b.commercial_name,
         b.legal_name,
-        b.status AS business_status
+        bm.id AS member_id,
+        bm.role AS member_role
       FROM auth.users u
       JOIN public.businesses b ON b.owner_user_id = u.id
+      JOIN public.business_members bm
+        ON bm.business_id = b.id AND bm.role = 'owner' AND bm.status = 'active'
       WHERE LOWER(u.email) = LOWER($1) AND b.status = 'active'
+      ORDER BY b.created_at ASC, bm.created_at ASC
       LIMIT 1;
     `;
 
-    const res = await pool.query(query, [email.trim()]);
-    const row = res.rows[0];
+    let res = await pool.query(ownerQuery, [normalizedEmail]);
+    let row = res.rows[0];
 
+    // 2. Si no es titular, buscar si corresponde a un Co-Dueño / Administrador (manager) activo con acceso web
     if (!row) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: "UNAUTHORIZED",
-          message:
-            "Credenciales inválidas. No se encontró un dueño activo con ese correo electrónico.",
-        },
-        { status: 401 },
-      );
+      const coOwnerQuery = `
+        SELECT
+          u.id AS web_auth_user_id,
+          b.owner_user_id AS owner_user_id,
+          u.email,
+          u.encrypted_password,
+          b.id AS business_id,
+          b.commercial_name,
+          b.legal_name,
+          bm.id AS member_id,
+          bm.role AS member_role
+        FROM auth.users u
+        JOIN public.business_member_web_credentials wc ON wc.auth_user_id = u.id
+        JOIN public.business_members bm
+          ON bm.id = wc.member_id AND bm.role = 'manager' AND bm.status = 'active'
+        JOIN public.businesses b ON b.id = wc.business_id AND b.status = 'active'
+        WHERE LOWER(u.email) = LOWER($1)
+        ORDER BY b.created_at ASC, bm.created_at ASC
+        LIMIT 1;
+      `;
+      res = await pool.query(coOwnerQuery, [normalizedEmail]);
+      row = res.rows[0];
     }
 
-    // Verificar contraseña de forma criptográfica y timing-safe
     if (
+      !row ||
       !row.encrypted_password ||
       !verifyPassword(password, row.encrypted_password)
     ) {
@@ -82,28 +131,33 @@ export async function POST(
         {
           ok: false,
           code: "UNAUTHORIZED",
-          message: "Credenciales inválidas. Correo o contraseña incorrectos.",
+          message: GENERIC_AUTH_ERROR,
         },
         { status: 401 },
       );
     }
 
-    // Obtener la estación de trabajo activa por defecto de la empresa
-    const wsQuery = `
+    resetRateLimit(rateKey);
+
+    const wsRes = await pool.query(
+      `
       SELECT id, name, code
       FROM public.workstations
       WHERE business_id = $1 AND is_active = true
       ORDER BY created_at ASC
       LIMIT 1;
-    `;
-    const wsRes = await pool.query(wsQuery, [row.business_id]);
+      `,
+      [row.business_id],
+    );
     const wsRow = wsRes.rows[0];
 
-    // Generar token firmado de sesión para el dueño
     const sessionToken = createOwnerSessionToken({
       ownerUserId: row.owner_user_id,
+      webAuthUserId: row.web_auth_user_id,
+      memberId: row.member_id,
+      memberRole: row.member_role === "manager" ? "manager" : "owner",
       businessId: row.business_id,
-      expiresInSeconds: 24 * 60 * 60, // 24 horas
+      expiresInSeconds: 24 * 60 * 60,
     });
 
     const responseData: OwnerLoginResult = {
@@ -121,7 +175,6 @@ export async function POST(
             code: wsRow.code,
           }
         : undefined,
-      sessionToken,
     };
 
     const response = NextResponse.json(
@@ -132,7 +185,6 @@ export async function POST(
       { status: 200 },
     );
 
-    // Inyectar cookie HttpOnly en la respuesta del navegador
     response.cookies.set({
       name: OWNER_SESSION_COOKIE,
       value: sessionToken,
@@ -143,12 +195,31 @@ export async function POST(
       maxAge: 24 * 60 * 60,
     });
 
+    const operatorToken = createOperatorSessionToken({
+      businessId: row.business_id,
+      memberId: row.member_id,
+      memberRole: row.member_role === "manager" ? "manager" : "owner",
+      expiresInSeconds: 24 * 60 * 60,
+    });
+    response.cookies.set({
+      name: OPERATOR_SESSION_COOKIE,
+      value: operatorToken,
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 24 * 60 * 60,
+    });
+
     return response;
   } catch (error: unknown) {
+    console.error("Error interno en /api/v2/auth/login:", error);
     const message =
-      error instanceof Error
-        ? error.message
-        : "Error interno procesando autenticación del dueño.";
+      process.env.NODE_ENV === "production"
+        ? "Error interno al autenticar sesión."
+        : error instanceof Error
+          ? error.message
+          : "Error interno al autenticar sesión.";
     return NextResponse.json(
       {
         ok: false,

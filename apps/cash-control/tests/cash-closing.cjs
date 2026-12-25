@@ -24,7 +24,14 @@ for (const extension of [".ts", ".tsx"])
     );
   };
 const { buildCashClosingStory } = require("../src/lib/cashClosing.ts");
-const { buildShiftClosing } = require("../src/lib/shifts.ts");
+const {
+  buildShiftClosing,
+  validateShiftOpening,
+} = require("../src/lib/shifts.ts");
+const {
+  validateShiftReconciliation,
+} = require("../src/lib/shiftReconciliation.ts");
+const { normalizeV2Error } = require("../src/lib/api-v2/errors.ts");
 const { getOperationFinancialImpact } = require("../src/lib/finance.ts");
 const bank = {
   id: "bank-azteca",
@@ -280,4 +287,223 @@ test("closing snapshot counts reserved difference only inside physical cash and 
     ).closing,
     undefined,
   );
+});
+
+test("V2 balancesAreCurrent avoids double counting and reconstructs opening balances even with negative bank balance", () => {
+  const negativeBank = {
+    id: "bank-zefe",
+    bankName: "MERCADO ZEFE",
+    accountName: "**** 9999",
+    realBalance: -9126,
+    reservedOperations: [],
+    status: "available",
+  };
+  const currentCash = {
+    id: "cash-1",
+    physicalBalance: 1500,
+    reservedOperations: [],
+    updatedAt: "2026-12-20T12:00:00Z",
+  };
+  const story = buildCashClosingStory({
+    shiftId: "shift-v2",
+    openingBalances: {
+      cashPhysical: currentCash.physicalBalance,
+      cashReserved: 0,
+      banks: [
+        {
+          bankId: negativeBank.id,
+          bankName: negativeBank.bankName,
+          balance: negativeBank.realBalance,
+        },
+      ],
+    },
+    cash: currentCash,
+    banks: [negativeBank],
+    operations: [
+      {
+        id: "op-dep-1",
+        shiftId: "shift-v2",
+        type: "deposito",
+        status: "completado",
+        amount: 500,
+        commission: 20,
+        total: 520,
+        bankResourceId: negativeBank.id,
+        bankTo: negativeBank.bankName,
+        bankFolio: "F-001",
+        senderName: "Cliente",
+        createdAt: "2026-12-20T10:00:00Z",
+        createdBy: "Cajero",
+      },
+    ],
+    administrativeMovements: [],
+    balancesAreCurrent: true,
+  });
+
+  assert.equal(story.expectedCash, 1500);
+  assert.equal(story.openingBalance, 980);
+  assert.equal(story.bankStories[0].expectedBalance, -9126);
+  assert.equal(story.bankStories[0].openingBalance, -8626);
+  assertTimelineMatches(story);
+});
+
+test("V2 opening and closing validations allow negative bank balances and return descriptive errors", () => {
+  const negativeBank = {
+    id: "bank-zefe",
+    bankName: "MERCADO ZEFE",
+    accountName: "**** 9999",
+    realBalance: -9126,
+    reservedOperations: [],
+    status: "available",
+  };
+
+  assert.equal(
+    validateShiftOpening({
+      cash: {
+        id: "cash-1",
+        physicalBalance: 500,
+        reservedOperations: [],
+        updatedAt: "",
+      },
+      banks: [negativeBank],
+    }),
+    null,
+  );
+
+  const negativeCashError = validateShiftOpening({
+    cash: {
+      id: "cash-1",
+      physicalBalance: -1,
+      reservedOperations: [],
+      updatedAt: "",
+    },
+    banks: [negativeBank],
+  });
+  assert.match(negativeCashError ?? "", /caja física/i);
+
+  const closingOk = buildShiftClosing(
+    {
+      shiftId: "shift-v2",
+      expectedCashPhysical: 1500,
+      countedCashPhysical: 1500,
+      expectedReservedCash: 0,
+      countedReservedCash: 0,
+      banks: [
+        {
+          bankId: negativeBank.id,
+          bankName: negativeBank.bankName,
+          expectedBalance: -9126,
+          countedBalance: 0,
+        },
+      ],
+      observations: "Ajuste por sobregiro",
+    },
+    { userId: "u1", userName: "Zeferino" },
+    "2026-12-20T18:00:00Z",
+  );
+  assert.ok(closingOk.closing);
+  assert.equal(closingOk.closing.banks[0].difference, 9126);
+  assert.equal(closingOk.closing.status, "surplus");
+
+  const closingBadBank = buildShiftClosing(
+    {
+      shiftId: "shift-v2",
+      expectedCashPhysical: 1500,
+      countedCashPhysical: 1500,
+      expectedReservedCash: 0,
+      countedReservedCash: 0,
+      banks: [
+        {
+          bankId: negativeBank.id,
+          bankName: negativeBank.bankName,
+          expectedBalance: 0,
+          countedBalance: -10,
+        },
+      ],
+    },
+    { userId: "u1", userName: "Zeferino" },
+    "2026-12-20T18:00:00Z",
+  );
+  assert.match(closingBadBank.error ?? "", /MERCADO ZEFE/);
+
+  const missingBankError = validateShiftReconciliation(
+    { countedCashPhysical: 100, banks: [] },
+    [negativeBank],
+  );
+  assert.match(missingBankError ?? "", /MERCADO ZEFE/);
+
+  const mappedConstraint = normalizeV2Error(
+    new Error(
+      'new row for relation "treasury_resources" violates check constraint "chk_treasury_resources_cash_non_negative"',
+    ),
+  );
+  assert.equal(mappedConstraint.code, "INSUFFICIENT_FUNDS");
+  assert.match(mappedConstraint.message, /caja física/i);
+});
+
+test("Caja 2 movements never corrupt Caja 1 opening balance or timeline", () => {
+  const cash1Id = "cash-1-uuid";
+  const cash2Id = "cash-2-uuid";
+  const result = buildCashClosingStory({
+    shiftId: "shift-c2",
+    openingBalances: {
+      cashPhysical: 0,
+      cashReserved: 0,
+      banks: [{ bankId: bank.id, bankName: bank.bankName, balance: 0 }],
+    },
+    cash: {
+      id: cash1Id,
+      name: "Caja 1",
+      physicalBalance: 7000,
+      reservedOperations: [],
+      updatedAt: "",
+    },
+    banks: [{ ...bank, realBalance: 5000 }],
+    operations: [],
+    administrativeMovements: [
+      {
+        id: "adm-c2-fund",
+        shiftId: "shift-c2",
+        folio: "ADM-000001",
+        v2Category: "funding_in",
+        movementType: "income",
+        resourceType: "cash",
+        resourceId: cash2Id,
+        resourceName: "Caja 2",
+        amountCents: 3375000,
+        createdAt: "2026-12-25T09:00:00Z",
+        createdByUserName: "Dueño",
+        status: "active",
+      },
+      {
+        id: "adm-c1-to-c2",
+        shiftId: "shift-c2",
+        folio: "ADM-000002",
+        v2Category: "transfer_internal",
+        movementType: "withdrawal",
+        resourceType: "cash",
+        resourceId: cash1Id,
+        resourceName: "Caja 1 → Caja 2",
+        originResourceType: "cash",
+        originResourceId: cash1Id,
+        originResourceName: "Caja 1",
+        destinationResourceType: "cash",
+        destinationResourceId: cash2Id,
+        destinationResourceName: "Caja 2",
+        amountCents: 300000,
+        createdAt: "2026-12-25T10:00:00Z",
+        createdByUserName: "Operador",
+        status: "active",
+      },
+    ],
+    balancesAreCurrent: true,
+  });
+
+  // Caja 1 terminó en $7,000 después de trasladar $3,000 a Caja 2 -> debió abrir en $10,000
+  // El fondeo de $33,750 a Caja 2 NO debe contaminar Caja 1
+  assert.equal(result.expectedCash, 7000);
+  assert.equal(result.totalEntries, 0);
+  assert.equal(result.totalOutputs, 3000);
+  assert.equal(result.openingBalance, 10000);
+  assertTimelineMatches(result);
 });

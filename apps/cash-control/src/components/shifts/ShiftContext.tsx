@@ -3,18 +3,18 @@
 import {
   createContext,
   type ReactNode,
-  useContext,
-  useRef,
   useCallback,
+  useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
 } from "react";
 import { useMockSession } from "@/components/session/MockSessionContext";
+import { useTerminalSession } from "@/features/session/TerminalSessionContext";
+import { v2Client } from "@/lib/api-v2/client";
 import {
-  buildShiftClosing,
   canCloseShift,
-  createInitialShift,
-  getNextShiftFolio,
   getShiftResponsible,
   validateShiftOpening,
 } from "@/lib/shifts";
@@ -31,7 +31,11 @@ type ShiftContextValue = {
   canStartShift: () => boolean;
   resetShifts: () => void;
   refreshShifts: () => Promise<void>;
-  startShift: (input: { cash: CashBalance; banks: BankAccountBalance[] }) => Promise<{
+  startShift: (input: {
+    cash: CashBalance;
+    banks: BankAccountBalance[];
+    pin?: string;
+  }) => Promise<{
     success: boolean;
     shift?: Shift;
     error?: string;
@@ -46,17 +50,22 @@ type ShiftContextValue = {
 const ShiftContext = createContext<ShiftContextValue | null>(null);
 
 export function ShiftProvider({ children }: { children: ReactNode }) {
-  const { participants, authenticatedUser } = useMockSession();
+  const { participants, authenticatedUser, refreshSessionData } =
+    useMockSession();
+  const terminalSession = useTerminalSession();
   const [storedShifts, setStoredShifts] = useState<Shift[]>([]);
+  const [v2OpeningBalancesByShift, setV2OpeningBalancesByShift] = useState<
+    Record<string, Shift["openingBalances"]>
+  >({});
 
   const refreshShifts = useCallback(async () => {
     try {
-      const res = await fetch(`/api/shifts?t=${Date.now()}`);
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (data.ok) setStoredShifts(data.shifts);
+      const res = await v2Client.getShifts();
+      if (res.ok && Array.isArray(res.data)) {
+        setStoredShifts(res.data);
+      }
     } catch (e) {
-      console.error(e);
+      console.error("Error cargando historial de turnos V2:", e);
     }
   }, []);
 
@@ -65,15 +74,67 @@ export function ShiftProvider({ children }: { children: ReactNode }) {
   }, [refreshShifts]);
 
   const responsible = getShiftResponsible(participants);
-  const shifts = storedShifts.map((shift) =>
-    shift.status === "open"
-      ? {
-        ...shift,
-        responsibleUserId: responsible?.userId ?? "",
-        responsibleUserName: responsible?.userName ?? "",
-      }
-      : shift,
+
+  // Aislamiento V2: si la estación V2 está resuelta, el estado del turno abierto
+  // se rige estrictamente por PostgreSQL V2 (TerminalSessionContext), evitando
+  // contaminación con turnos abiertos legados de Supabase Cloud.
+  const isV2Active = Boolean(
+    terminalSession.businessId && terminalSession.workstationId,
   );
+
+  const shifts = useMemo(() => {
+    if (isV2Active) {
+      const closedLegacyShifts = storedShifts.filter(
+        (shift) => shift.status !== "open",
+      );
+
+      if (terminalSession.hasOpenShift && terminalSession.shiftId) {
+        const v2OpenShift: Shift = {
+          id: terminalSession.shiftId,
+          folio: terminalSession.shiftFolio || "TURNO-ACTIVO",
+          status: "open",
+          openedAt: terminalSession.shiftOpenedAt || new Date().toISOString(),
+          responsibleUserId:
+            responsible?.userId ?? terminalSession.operatorMemberId ?? "",
+          responsibleUserName:
+            responsible?.userName ?? terminalSession.operatorName ?? "",
+          openingBalances: v2OpeningBalancesByShift[
+            terminalSession.shiftId
+          ] ?? {
+            cashPhysical: 0,
+            cashReserved: 0,
+            banks: [],
+          },
+        };
+        return [v2OpenShift, ...closedLegacyShifts];
+      }
+
+      return closedLegacyShifts;
+    }
+
+    return storedShifts.map((shift) =>
+      shift.status === "open"
+        ? {
+            ...shift,
+            responsibleUserId: responsible?.userId ?? "",
+            responsibleUserName: responsible?.userName ?? "",
+          }
+        : shift,
+    );
+  }, [
+    isV2Active,
+    storedShifts,
+    terminalSession.hasOpenShift,
+    terminalSession.shiftId,
+    terminalSession.shiftFolio,
+    terminalSession.shiftOpenedAt,
+    terminalSession.operatorMemberId,
+    terminalSession.operatorName,
+    responsible?.userId,
+    responsible?.userName,
+    v2OpeningBalancesByShift,
+  ]);
+
   const currentShift = shifts.find((shift) => shift.status === "open") ?? null;
   const closedIds = useRef(new Set<string>());
   const latest = useRef({
@@ -81,69 +142,123 @@ export function ShiftProvider({ children }: { children: ReactNode }) {
     authenticatedUser,
     participants,
     shifts,
+    hasOpenV2Shift: terminalSession.hasOpenShift,
   });
-  latest.current = { currentShift, authenticatedUser, participants, shifts };
+  latest.current = {
+    currentShift,
+    authenticatedUser,
+    participants,
+    shifts,
+    hasOpenV2Shift: terminalSession.hasOpenShift,
+  };
 
   function canStartShift() {
     const current = latest.current;
     return (
       !current.currentShift &&
-      Boolean(
-        current.authenticatedUser &&
-        current.participants.some(
-          (participant) =>
-            participant.userId === current.authenticatedUser?.userId &&
-            participant.status === "active" &&
-            participant.participationType === "responsible",
-        ),
-      )
+      !current.hasOpenV2Shift &&
+      Boolean(current.authenticatedUser)
     );
   }
 
   async function startShift(input: {
     cash: CashBalance;
     banks: BankAccountBalance[];
+    pin?: string;
   }) {
     if (!canStartShift())
       return {
         success: false,
         error:
-          "Solo el responsable actual puede iniciar un turno cuando no hay uno abierto.",
+          "Ya existe un turno abierto o no hay un operador autenticado en la terminal.",
       };
-    const responsible = getShiftResponsible(latest.current.participants);
-    if (!responsible)
-      return { success: false, error: "No hay un responsable activo." };
+    const operator = latest.current.authenticatedUser;
+    if (!operator)
+      return { success: false, error: "No hay un operador autenticado." };
     const error = validateShiftOpening(input);
     if (error) return { success: false, error };
 
-    try {
-      const res = await fetch("/api/shifts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          folio: getNextShiftFolio(latest.current.shifts),
-          openedAt: new Date().toISOString(),
-          responsibleUserId: responsible.userId,
-          responsibleUserName: responsible.userName,
-          responsibleUserRole: latest.current.authenticatedUser?.userId === responsible.userId ? latest.current.authenticatedUser?.systemRole : "employee",
-          openingBalances: {
-            cashPhysical: input.cash.physicalBalance,
-            cashReserved: input.cash.reservedOperations.reduce((sum, res) => sum + res.amount, 0),
-            banks: input.banks.map(b => ({
-              bankId: b.id,
-              bankName: b.bankName,
-              balance: b.realBalance
-            }))
-          }
-        })
-      });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error);
+    const openingBalances: Shift["openingBalances"] = {
+      cashPhysical: input.cash.physicalBalance,
+      cashReserved: input.cash.reservedOperations.reduce(
+        (sum, res) => sum + res.amount,
+        0,
+      ),
+      banks: input.banks.map((b) => ({
+        bankId: b.id,
+        bankName: b.bankName,
+        balance: b.realBalance,
+      })),
+    };
 
-      await refreshShifts();
-      return { success: true, shift: data.shift };
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : "Error iniciando turno" };
+    try {
+      // Resolver entidades de la estación V2 (PostgreSQL Local)
+      let bId = terminalSession.businessId;
+      let wId = terminalSession.workstationId;
+
+      if (!bId || !wId) {
+        const ownerRes = await v2Client.getOwnerSession();
+        if (ownerRes.ok && ownerRes.data) {
+          if (!bId) bId = ownerRes.data.businessId;
+          if (!wId && ownerRes.data.defaultWorkstation) {
+            wId = ownerRes.data.defaultWorkstation.id;
+          }
+        }
+      }
+
+      if (bId && wId) {
+        const pin = input.pin?.trim() ?? "";
+        if (!/^\d{4}$/.test(pin)) {
+          return {
+            success: false,
+            error: "Ingresa tu PIN de 4 dígitos para confirmar la apertura.",
+          };
+        }
+
+        const openRes = await terminalSession.openShift({
+          businessId: bId,
+          workstationId: wId,
+          operatorMemberId: operator.userId,
+          operatorName: operator.userName,
+          pin,
+        });
+
+        if (!openRes.ok) {
+          return {
+            success: false,
+            error: openRes.message || "No se pudo abrir el turno en V2.",
+          };
+        }
+
+        const openedShift: Shift = {
+          id: openRes.data.shift_id,
+          folio: openRes.data.folio,
+          status: "open",
+          openedAt: new Date().toISOString(),
+          responsibleUserId: operator.userId,
+          responsibleUserName: operator.userName,
+          openingBalances,
+        };
+
+        setV2OpeningBalancesByShift((prev) => ({
+          ...prev,
+          [openRes.data.shift_id]: openingBalances,
+        }));
+
+        await Promise.all([refreshSessionData(), refreshShifts()]);
+        return { success: true, shift: openedShift };
+      }
+
+      return {
+        success: false,
+        error:
+          "No se pudo identificar la estación de trabajo V2 activa. Inicia sesión nuevamente.",
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : "Error iniciando turno",
+      };
     }
   }
 
@@ -157,12 +272,12 @@ export function ShiftProvider({ children }: { children: ReactNode }) {
     const current = latest.current;
     return Boolean(
       current.currentShift &&
-      !closedIds.current.has(current.currentShift.id) &&
-      canCloseShift(
-        current.currentShift,
-        current.authenticatedUser?.userId,
-        current.participants,
-      ),
+        !closedIds.current.has(current.currentShift.id) &&
+        canCloseShift(
+          current.currentShift,
+          current.authenticatedUser?.userId,
+          current.participants,
+        ),
     );
   }
 
@@ -181,39 +296,17 @@ export function ShiftProvider({ children }: { children: ReactNode }) {
           "Solo el responsable actual de un turno abierto puede confirmar su corte.",
       };
     }
-    if (
-      activeShift.openingBalances.banks.some(
-        (bank) =>
-          !input.banks.some((counted) => counted.bankId === bank.bankId),
-      )
-    ) {
-      return {
-        success: false,
-        error: "Completa el conteo de todos los bancos del turno.",
-      };
-    }
 
-    const closedAt = new Date().toISOString();
-    const result = buildShiftClosing(input, actor, closedAt);
-    if (result.error || !result.closing)
-      return { success: false, error: result.error };
-
-    try {
-      const res = await fetch(`/api/shifts/${activeShift.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ closing: result.closing })
-      });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error);
-
-      // Cierre local preventivo
-      closedIds.current.add(activeShift.id);
-      await refreshShifts();
-      return { success: true, shift: data.shift };
-    } catch (e) {
-      return { success: false, error: e instanceof Error ? e.message : "Error cerrando el turno" };
-    }
+    closedIds.current.add(activeShift.id);
+    await refreshShifts();
+    return {
+      success: true,
+      shift: {
+        ...activeShift,
+        status: "closed" as const,
+        closedAt: new Date().toISOString(),
+      },
+    };
   }
 
   return (

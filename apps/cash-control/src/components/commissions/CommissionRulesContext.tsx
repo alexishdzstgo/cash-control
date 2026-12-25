@@ -2,14 +2,15 @@
 
 import {
   createContext,
-  useContext,
-  useState,
-  useEffect,
-  useCallback,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
 } from "react";
+import { v2Client } from "@/lib/api-v2/client";
 import type { CommissionRule } from "@/types/commission";
 
 type CommissionRulesContextValue = {
@@ -23,11 +24,7 @@ type CommissionRulesContextValue = {
 const CommissionRulesContext =
   createContext<CommissionRulesContextValue | null>(null);
 
-export function CommissionRulesProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
+export function CommissionRulesProvider({ children }: { children: ReactNode }) {
   const [rules, setRules] = useState<CommissionRule[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -36,15 +33,17 @@ export function CommissionRulesProvider({
     try {
       setIsLoading(true);
       setError(null);
-      const url = `/api/commissions?t=${Date.now()}`;
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error("Error fetching commissions");
+      const res = await v2Client.getCommissionRules();
+      if (!res.ok) {
+        if (res.code === "UNAUTHORIZED") {
+          setRules([]);
+          return;
+        }
+        throw new Error(res.message || "Error consultando reglas de comisión.");
       }
-      const data = await response.json();
-      setRules(data.rules || []);
+      setRules(res.data || []);
     } catch (err) {
-      setError(err instanceof Error ? err : new Error("Unknown error"));
+      setError(err instanceof Error ? err : new Error("Error desconocido"));
     } finally {
       setIsLoading(false);
     }
@@ -55,7 +54,9 @@ export function CommissionRulesProvider({
   }, [refreshRules]);
 
   return (
-    <CommissionRulesContext.Provider value={{ rules, setRules, isLoading, error, refreshRules }}>
+    <CommissionRulesContext.Provider
+      value={{ rules, setRules, isLoading, error, refreshRules }}
+    >
       {children}
     </CommissionRulesContext.Provider>
   );

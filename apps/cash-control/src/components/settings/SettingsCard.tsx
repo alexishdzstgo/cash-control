@@ -1,8 +1,12 @@
 import type { ReactNode } from "react";
+import { SurfaceCard } from "@/components/system";
+import type { SystemIcon, SystemTone } from "@/components/system/IconBadge";
 
 type SettingsCardProps = {
   title: string;
   description?: string;
+  icon?: SystemIcon;
+  iconTone?: SystemTone;
   action?: ReactNode;
   children: ReactNode;
 };
@@ -10,24 +14,21 @@ type SettingsCardProps = {
 export function SettingsCard({
   title,
   description,
+  icon,
+  iconTone = "blue",
   action,
   children,
 }: SettingsCardProps) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-950">{title}</h2>
-          {description && (
-            <p className="mt-1 text-sm leading-6 text-slate-500">
-              {description}
-            </p>
-          )}
-        </div>
-        {action}
-      </div>
+    <SurfaceCard
+      title={title}
+      subtitle={description}
+      icon={icon}
+      iconTone={iconTone}
+      action={action}
+    >
       <div className="space-y-3">{children}</div>
-    </section>
+    </SurfaceCard>
   );
 }
 
@@ -39,9 +40,11 @@ export function SettingsRow({
   value: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="text-right text-sm font-semibold text-slate-900">{value}</p>
+    <div className="cc-panel-inset flex items-center justify-between gap-4 rounded-xl px-3.5 py-2.5">
+      <p className="text-sm text-slate-500 dark:text-slate-400">{label}</p>
+      <p className="text-right text-sm font-semibold text-slate-900 dark:text-white">
+        {value}
+      </p>
     </div>
   );
 }

@@ -1,6 +1,7 @@
-import type { LucideIcon } from "lucide-react";
+import type { AppIcon } from "@/components/system/icons";
 import {
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowUpFromLine,
   BadgeDollarSign,
   BellRing,
@@ -15,15 +16,14 @@ import {
   Settings,
   UserCog,
   UserRoundCheck,
-  Users,
   WalletCards,
-} from "lucide-react";
+} from "@/components/system/icons";
 import type { SystemRole } from "@/components/workstation/types";
 
 export type NavigationItem = {
   label: string;
   href?: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   enabled: boolean;
   roles: SystemRole[];
 };
@@ -71,6 +71,13 @@ export const navigationGroups: NavigationGroup[] = [
         label: "Retiros",
         href: "/withdrawals",
         icon: ArrowUpFromLine,
+        enabled: true,
+        roles: ["owner", "employee"],
+      },
+      {
+        label: "Otros",
+        href: "/other-movements",
+        icon: ArrowLeftRight,
         enabled: true,
         roles: ["owner", "employee"],
       },
@@ -175,15 +182,11 @@ export const navigationGroups: NavigationGroup[] = [
         enabled: true,
         roles: ["owner"],
       },
-    ],
-  },
-  {
-    label: "Inteligencia",
-    items: [
       {
         label: "Ganancias y reportes",
+        href: "/reports",
         icon: ChartColumn,
-        enabled: false,
+        enabled: true,
         roles: ["owner"],
       },
     ],

@@ -7,7 +7,7 @@ type CommissionTabsProps = {
 
 export function CommissionTabs({ value, onChange }: CommissionTabsProps) {
   return (
-    <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+    <div className="cc-surface-card inline-flex rounded-xl p-1">
       {[
         { value: "deposito" as const, label: "Depósitos" },
         { value: "retiro" as const, label: "Retiros" },
@@ -16,10 +16,10 @@ export function CommissionTabs({ value, onChange }: CommissionTabsProps) {
           key={tab.value}
           type="button"
           onClick={() => onChange(tab.value)}
-          className={`min-h-9 rounded-lg px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-2 ${
+          className={`min-h-9 rounded-lg px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
             value === tab.value
-              ? "bg-[#2563EB] text-white"
-              : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              ? "bg-blue-600 text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white"
           }`}
         >
           {tab.label}

@@ -16,7 +16,7 @@ export function EndParticipationModal({
 }: EndParticipationModalProps) {
   return (
     <ModalShell
-      title="Finalizar participacion"
+      title="Finalizar participación"
       onClose={onClose}
       closeOnOverlayClick
       maxWidth="sm"
@@ -27,18 +27,18 @@ export function EndParticipationModal({
             Cancelar
           </Button>
           <Button onClick={onConfirm} disabled={isEnding} className="gap-2">
-            {isEnding ? "Finalizando..." : "Finalizar participacion"}
+            {isEnding ? "Finalizando..." : "Finalizar participación"}
           </Button>
         </div>
       }
     >
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <p className="text-sm text-slate-600">
-          Deseas finalizar tu participacion?
+      <div className="cc-panel-inset rounded-xl p-4">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          ¿Deseas finalizar tu participación?
         </p>
-        <p className="mt-2 text-sm text-slate-500">
-          Dejaras de aparecer como participante activo y tendras que iniciar una
-          nueva participacion para volver a registrar operaciones.
+        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+          Dejarás de aparecer como participante activo y tendrás que iniciar una
+          nueva participación para volver a registrar operaciones.
         </p>
       </div>
     </ModalShell>

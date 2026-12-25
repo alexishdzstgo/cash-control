@@ -1,33 +1,36 @@
 "use client";
 
-import { formatCurrency } from "@/lib/formatters";
+import {
+  GlowCard,
+  type GlowTone,
+  IconBadge,
+  SystemIcons,
+  type SystemTone,
+} from "@/components/system";
 import type { FinancialResourceStatus } from "@/lib/finance";
+import { formatCurrency } from "@/lib/formatters";
 
 type HealthStyle = {
+  tone: Exclude<SystemTone, "neutral">;
+  glowTone: GlowTone;
   labelClass: string;
-  valueClass: string;
-  dotClass: string;
-  bgClass?: string;
 };
 
 const HEALTH_STYLES: Record<FinancialResourceStatus, HealthStyle> = {
   normal: {
-    labelClass: "text-slate-500",
-    valueClass: "text-slate-950",
-    dotClass: "bg-emerald-400",
-    bgClass: "bg-emerald-50/70",
+    tone: "mint",
+    glowTone: "mint",
+    labelClass: "text-slate-500 dark:text-slate-400",
   },
   warning: {
-    labelClass: "text-slate-600",
-    valueClass: "text-slate-950",
-    dotClass: "bg-amber-500",
-    bgClass: "bg-amber-50/70",
+    tone: "amber",
+    glowTone: "amber",
+    labelClass: "cc-status-warn-text",
   },
   critical: {
-    labelClass: "text-slate-600",
-    valueClass: "text-slate-950",
-    dotClass: "bg-red-500",
-    bgClass: "bg-red-50/70",
+    tone: "rose",
+    glowTone: "rose",
+    labelClass: "cc-status-crit-text",
   },
 };
 
@@ -52,27 +55,32 @@ export function FinancialStatusItem({
   const statusLabel = STATUS_LABELS[status];
 
   return (
-    <div className={`min-w-0 shrink-0 rounded-md px-1.5 py-1 ${style.bgClass ?? ""}`}>
-      <div className="flex items-center gap-1.5">
-        {status !== "normal" && (
-          <span
-            className={`inline-block h-1.5 w-1.5 rounded-full ${style.dotClass}`}
-            aria-hidden="true"
-          />
-        )}
-        <p className={`truncate text-[10px] font-medium uppercase tracking-wide ${style.labelClass}`}>
+    <GlowCard
+      tone={style.glowTone}
+      radius="xl"
+      className="min-w-0 shrink-0"
+      contentClassName="flex h-[46px] min-w-0 items-center justify-between gap-3 px-3 py-1.5"
+    >
+      <div className="min-w-0">
+        <p
+          className={`truncate text-[11px] font-medium leading-3.5 ${style.labelClass}`}
+        >
           {label}
           {statusLabel ? ` · ${statusLabel}` : ""}
         </p>
-      </div>
-      <p
-        className={`truncate tabular-nums ${emphasized
-          ? "text-sm font-bold text-slate-950"
-          : `text-sm font-semibold ${style.valueClass}`
+        <p
+          className={`mt-0.5 truncate tabular-nums leading-4 text-sm font-extrabold text-slate-900 dark:text-white ${
+            emphasized ? "text-[15px]" : ""
           }`}
-      >
-        {formatCurrency(value)}
-      </p>
-    </div>
+        >
+          {formatCurrency(value)}
+        </p>
+      </div>
+      <IconBadge
+        icon={status === "normal" ? SystemIcons.ok : SystemIcons.warning}
+        tone={style.tone}
+        size="xs"
+      />
+    </GlowCard>
   );
 }

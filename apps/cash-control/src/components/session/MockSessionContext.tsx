@@ -6,11 +6,15 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { initialUserAccounts } from "@/components/users/userMockData";
-import { mockParticipants } from "@/components/workstation/mockData";
-import type { Participant, SystemRole, RegisteredUser } from "@/components/workstation/types";
+import type {
+  Participant,
+  RegisteredUser,
+  SystemRole,
+} from "@/components/workstation/types";
 import type { UserAvatar } from "@/types/user";
 
 export interface SessionUser {
@@ -30,6 +34,9 @@ interface MockSessionContextValue {
   unlockSession: (user: SessionUser) => void;
   lockSession: () => void;
   updateAuthenticatedUser: (updates: Partial<SessionUser>) => void;
+  activateParticipation: (
+    targetUserId?: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   startParticipation: (userId: string) => void;
   endParticipation: (userId: string) => {
     success: boolean;
@@ -69,9 +76,12 @@ function getCurrentTime(): string {
   return `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
 }
 
+const ACTIVE_OPERATOR_STORAGE_KEY = "cash_control_active_operator_member_id";
+
 export function MockSessionProvider({ children }: { children: ReactNode }) {
   const [authenticatedUser, setAuthenticatedUser] =
     useState<SessionUser | null>(null);
+  const activeMemberIdRef = useRef<string | null>(null);
   const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [userAvatars, setUserAvatars] = useState<
@@ -87,21 +97,41 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
   const refreshSessionData = useCallback(async () => {
     try {
       const ts = Date.now();
-      const [sessionRes, partRes, usersRes] = await Promise.all([
-        fetch(`/api/workstation/session?t=${ts}`).catch(() => null),
-        fetch(`/api/workstation/participants?t=${ts}`).catch(() => null),
-        fetch(`/api/users?t=${ts}`).catch(() => null),
+      let currentMemberId = activeMemberIdRef.current;
+      if (!currentMemberId && typeof window !== "undefined") {
+        try {
+          const storedId = sessionStorage.getItem(ACTIVE_OPERATOR_STORAGE_KEY);
+          if (storedId) {
+            currentMemberId = storedId;
+            activeMemberIdRef.current = storedId;
+          }
+        } catch {}
+      }
+
+      const sessionUrl = currentMemberId
+        ? `/api/v2/workstation/session?memberId=${encodeURIComponent(currentMemberId)}&t=${ts}`
+        : `/api/v2/workstation/session?t=${ts}`;
+
+      const [sessionRes, partRes, membersRes] = await Promise.all([
+        fetch(sessionUrl).catch(() => null),
+        fetch(`/api/v2/workstation/participants?t=${ts}`).catch(() => null),
+        fetch(`/api/v2/business/members?t=${ts}`).catch(() => null),
       ]);
 
-      if (usersRes?.ok) {
-        const usersData = await usersRes.json().catch(() => null);
-        if (usersData?.ok) {
-          const mappedUsers: RegisteredUser[] = usersData.users.map((u: any) => ({
-            userId: u.id,
-            userName: u.displayName,
-            systemRole: u.systemRole,
-            pin: "",
-          }));
+      if (membersRes?.ok) {
+        const membersData = await membersRes.json().catch(() => null);
+        if (membersData?.ok && Array.isArray(membersData.data)) {
+          const mappedUsers: RegisteredUser[] = membersData.data.map(
+            (m: { id: string; fullName: string; role: string }) => ({
+              userId: m.id,
+              userName: m.fullName,
+              systemRole:
+                m.role === "owner" || m.role === "manager"
+                  ? ("owner" as const)
+                  : ("employee" as const),
+              pin: "",
+            }),
+          );
           setRegisteredUsers(mappedUsers);
         }
       }
@@ -116,23 +146,31 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
       if (partRes?.ok) {
         const partData = await partRes.json().catch(() => null);
         if (partData?.ok) {
-          const mappedParticipants = partData.participants.map((p: any) => ({
-            userId: p.memberId,
-            userName: p.displayName,
-            participationType:
-              p.role === "shift_responsible" ? "responsible" : "support",
-            status: p.status,
-            startedAt: new Date(p.joinedAt).toLocaleTimeString("en-GB", {
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: false,
+          const mappedParticipants = partData.participants.map(
+            (p: {
+              memberId: string;
+              displayName: string;
+              role: string;
+              status: "active" | "ended";
+              joinedAt: string;
+            }) => ({
+              userId: p.memberId,
+              userName: p.displayName,
+              participationType:
+                p.role === "shift_responsible" ? "responsible" : "support",
+              status: p.status,
+              startedAt: new Date(p.joinedAt).toLocaleTimeString("en-GB", {
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false,
+              }),
+              id: p.memberId,
             }),
-            id: p.memberId,
-          }));
+          );
           setParticipants(mappedParticipants);
         }
       }
-    } catch (e) {
+    } catch {
       // Fallback
     }
   }, []);
@@ -154,10 +192,22 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
   }, [refreshSessionData]);
 
   const unlockSession = useCallback((user: SessionUser) => {
+    activeMemberIdRef.current = user.userId;
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.setItem(ACTIVE_OPERATOR_STORAGE_KEY, user.userId);
+      } catch {}
+    }
     setAuthenticatedUser(user);
   }, []);
 
   const lockSession = useCallback(() => {
+    activeMemberIdRef.current = null;
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.removeItem(ACTIVE_OPERATOR_STORAGE_KEY);
+      } catch {}
+    }
     setAuthenticatedUser(null);
     // Participants are preserved — lockSession does NOT remove participations
   }, []);
@@ -184,6 +234,60 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
   const updateUserAvatar = useCallback((userId: string, avatar: UserAvatar) => {
     setUserAvatars((current) => ({ ...current, [userId]: avatar }));
   }, []);
+
+  const activateParticipation = useCallback(
+    async (
+      targetUserId?: string,
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+    }> => {
+      const memberId = targetUserId || authenticatedUser?.userId;
+      if (!memberId && !authenticatedUser) {
+        return { ok: false, error: "No hay una sesión de operador activa." };
+      }
+
+      try {
+        const response = await fetch(
+          "/api/v2/workstation/activate-participation",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ memberId }),
+          },
+        );
+
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok || !data.ok) {
+          return {
+            ok: false,
+            error: data.error ?? "No se pudo activar la participación.",
+          };
+        }
+
+        updateAuthenticatedUser({
+          hasActiveParticipation: true,
+        });
+
+        await refreshSessionData();
+        return { ok: true };
+      } catch (error: unknown) {
+        console.error("Error activando participación:", error);
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Error de red al activar participación.";
+        return {
+          ok: false,
+          error: message,
+        };
+      }
+    },
+    [authenticatedUser, updateAuthenticatedUser, refreshSessionData],
+  );
 
   const startParticipation = useCallback((userId: string): void => {
     // With backend mutations, this local method is mostly for fallback mapping
@@ -288,9 +392,7 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const registeredUser = registeredUsers.find(
-        (u) => u.userId === userId,
-      );
+      const registeredUser = registeredUsers.find((u) => u.userId === userId);
       if (!registeredUser) return;
 
       // Functional updater guarantees the latest state for duplicate detection.
@@ -317,7 +419,7 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
         `${registeredUser.userName} se incorporó como participante`,
       );
     },
-    [authenticatedUser, addActivityEvent],
+    [authenticatedUser, addActivityEvent, registeredUsers],
   );
 
   const removeParticipant = useCallback(
@@ -381,7 +483,7 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
     (
       fromUserId: string,
       toUserId: string,
-      pin: string,
+      _pin: string,
     ): { success: boolean; error?: string } => {
       // Verify target user is registered
       const toParticipation = getActiveParticipation(toUserId);
@@ -421,8 +523,10 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
         }),
       );
 
-      const fromUserName = fromUser?.userName || fromParticipation?.userName || fromUserId;
-      const toUserName = toUser?.userName || toParticipation?.userName || toUserId;
+      const fromUserName =
+        fromUser?.userName || fromParticipation?.userName || fromUserId;
+      const toUserName =
+        toUser?.userName || toParticipation?.userName || toUserId;
       addActivityEvent(
         `Responsabilidad transferida de ${fromUserName} a ${toUserName}`,
       );
@@ -497,6 +601,7 @@ export function MockSessionProvider({ children }: { children: ReactNode }) {
         unlockSession,
         lockSession,
         updateAuthenticatedUser,
+        activateParticipation,
         startParticipation,
         endParticipation,
         getActiveParticipation,

@@ -1,18 +1,22 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { Footer } from "@/components/layout/Footer";
+import { useMockSession } from "@/components/session/MockSessionContext";
+import { UserAvatar } from "@/components/shared/UserAvatar";
+import { IconBadge, SurfaceCard } from "@/components/system";
 import {
+  AlertTriangle,
   ArrowRight,
   Clock,
   LogOut,
   ShieldCheck,
   UserPlus,
   UserRound,
-} from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { Footer } from "@/components/layout/Footer";
-import { useMockSession } from "@/components/session/MockSessionContext";
-import { UserAvatar } from "@/components/shared/UserAvatar";
+  Users,
+} from "@/components/system/icons";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { v2Client } from "@/lib/api-v2/client";
 import type { OwnerSessionInfo } from "@/lib/api-v2/types";
 import type { UserAvatar as UserAvatarModel } from "@/types/user";
@@ -44,7 +48,7 @@ function ActiveParticipantCard({
     <button
       type="button"
       onClick={onSelect}
-      className="group relative flex w-full cursor-pointer items-center gap-4 rounded-xl border border-brand-border bg-white p-4 text-left shadow-sm transition-all duration-200 hover:border-brand-primary-ring hover:shadow-md hover:-translate-y-0.5 active:scale-[0.99] focus:outline-none focus:ring-2 focus:ring-brand-primary-ring focus:ring-offset-2 animate-fade-in-up opacity-0"
+      className="cc-panel-inset group relative flex w-full cursor-pointer items-center gap-4 rounded-xl p-4 text-left transition-all duration-200 hover:border-blue-400 hover:shadow-md hover:-translate-y-0.5 active:scale-[0.99] focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:hover:border-blue-500/60 animate-fade-in-up opacity-0"
       style={{
         animationDelay: `${index * 0.08}s`,
         animationFillMode: "forwards",
@@ -52,7 +56,7 @@ function ActiveParticipantCard({
     >
       {/* Indicador lateral para responsable */}
       {isResponsible && (
-        <div className="absolute left-0 top-4 bottom-4 w-1 rounded-l-xl bg-brand-responsible" />
+        <div className="absolute left-0 top-4 bottom-4 w-1 rounded-r bg-emerald-500" />
       )}
 
       {/* Avatar con iniciales */}
@@ -62,20 +66,20 @@ function ActiveParticipantCard({
         size="lg"
         className={
           isResponsible
-            ? "ring-2 ring-brand-responsible-soft"
-            : "ring-2 ring-brand-primary-soft"
+            ? "ring-2 ring-emerald-500/30"
+            : "ring-2 ring-blue-500/20"
         }
       />
 
       {/* Información del participante */}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <p className="font-semibold text-brand-text">
+          <p className="font-bold text-slate-900 dark:text-white">
             {participant.userName}
           </p>
 
           {isResponsible && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-brand-responsible-soft px-2 py-0.5 text-xs font-medium text-brand-responsible">
+            <span className="cc-status-ok cc-status-ok-text inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
               <ShieldCheck className="h-3 w-3" />
               Responsable
             </span>
@@ -83,12 +87,12 @@ function ActiveParticipantCard({
         </div>
 
         {isResponsible && (
-          <p className="mt-0.5 text-xs text-brand-text-muted">
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Responsable de la estación
           </p>
         )}
 
-        <div className="mt-1 flex items-center gap-1.5 text-sm text-brand-text-muted">
+        <div className="mt-1 flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
           <Clock className="h-3.5 w-3.5" />
           <span>
             {isResponsible ? "Responsable" : "Apoyo"} desde las{" "}
@@ -99,12 +103,12 @@ function ActiveParticipantCard({
 
       {/* Zona de acción */}
       <div className="flex w-24 shrink-0 items-center justify-end">
-        <div className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition-all duration-250 ease-out group-hover:bg-slate-900">
-          <span className="text-sm font-semibold text-brand-text-muted transition-colors duration-250 ease-out group-hover:text-white">
+        <div className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition-all duration-200 ease-out group-hover:bg-blue-600">
+          <span className="text-sm font-semibold text-slate-500 dark:text-slate-300 transition-colors duration-200 ease-out group-hover:text-white">
             Ingresar
           </span>
 
-          <ArrowRight className="h-4 w-4 text-brand-text-muted transition-all duration-250 ease-out group-hover:translate-x-1 group-hover:text-white" />
+          <ArrowRight className="h-4 w-4 text-slate-400 dark:text-slate-400 transition-all duration-200 ease-out group-hover:translate-x-1 group-hover:text-white" />
         </div>
       </div>
     </button>
@@ -122,19 +126,19 @@ function JoinAnotherUserCard({
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-4 rounded-xl border-2 border-dashed border-brand-border bg-slate-900/5 p-5 text-left transition-all duration-200 hover:border-brand-primary hover:bg-brand-primary-soft/30 focus:outline-none focus:ring-2 focus:ring-brand-primary-ring focus:ring-offset-2 animate-fade-in-up opacity-0"
+      className="cc-panel-inset flex w-full cursor-pointer items-center gap-4 rounded-xl border-2 border-dashed p-5 text-left transition-all duration-200 hover:border-blue-500 hover:bg-blue-50/40 dark:hover:border-blue-500/60 dark:hover:bg-blue-500/10 focus:outline-none focus:ring-2 focus:ring-blue-500/40 animate-fade-in-up opacity-0"
       style={{
         animationDelay: `${index * 0.08}s`,
         animationFillMode: "forwards",
       }}
     >
-      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand-text-muted">
-        <UserPlus className="h-6 w-6" />
-      </div>
+      <IconBadge icon={UserPlus} tone="blue" size="lg" />
 
       <div className="flex-1 min-w-0">
-        <p className="font-semibold text-brand-text">Activar usuario</p>
-        <p className="mt-0.5 text-sm text-brand-text-muted">
+        <p className="font-bold text-slate-900 dark:text-white">
+          Activar usuario
+        </p>
+        <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
           Accede con una cuenta que aún no tiene participación activa en esta
           estación.
         </p>
@@ -166,6 +170,15 @@ export function WorkstationPage() {
   );
 
   const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const reason = new URLSearchParams(window.location.search).get("reason");
+    if (reason === "session_expired") {
+      setSessionExpiredNotice(true);
+    }
+  }, []);
 
   // Cargar sesión del dueño y usuarios registrados en su empresa
   useEffect(() => {
@@ -187,7 +200,10 @@ export function WorkstationPage() {
               userId: m.id,
               userName: m.fullName,
               pin: "",
-              systemRole: m.role === "owner" ? "owner" : "employee",
+              systemRole:
+                m.role === "owner" || m.role === "manager"
+                  ? "owner"
+                  : "employee",
             }));
             setRegisteredUsers(mapped);
           }
@@ -209,6 +225,7 @@ export function WorkstationPage() {
   }, []);
 
   const handleLoginSuccess = async (session: OwnerSessionInfo) => {
+    setSessionExpiredNotice(false);
     setOwnerSession(session);
     try {
       const membersRes = await v2Client.getBusinessMembers();
@@ -217,7 +234,8 @@ export function WorkstationPage() {
           userId: m.id,
           userName: m.fullName,
           pin: "",
-          systemRole: m.role === "owner" ? "owner" : "employee",
+          systemRole:
+            m.role === "owner" || m.role === "manager" ? "owner" : "employee",
         }));
         setRegisteredUsers(mapped);
       }
@@ -240,64 +258,8 @@ export function WorkstationPage() {
       return { ok: false, error: "PIN incorrecto. Intenta de nuevo." };
     }
 
-    const bId = ownerSession?.businessId;
-    const wId = ownerSession?.defaultWorkstation?.id;
-    const user = registeredUsers.find((u) => u.userId === userId);
-    const userName = user ? user.userName : "Operador";
-
-    if (bId && wId) {
-      try {
-        const statusRes = await v2Client.getShiftStatus(bId, wId);
-        const hasOpen = statusRes.ok && statusRes.data?.hasOpenShift;
-
-        if (!hasOpen) {
-          const openRes = await v2Client.openShift({
-            businessId: bId,
-            workstationId: wId,
-            operatorMemberId: userId,
-            pin,
-          });
-          if (!openRes.ok) {
-            return { ok: false, error: openRes.message };
-          }
-          if (typeof window !== "undefined") {
-            sessionStorage.setItem(
-              "cash_control_v2_terminal_session",
-              JSON.stringify({
-                token: openRes.data.session_token,
-                workstationId: wId,
-                operatorMemberId: openRes.data.operator_member_id,
-                operatorName: userName,
-              }),
-            );
-          }
-        } else {
-          const joinRes = await v2Client.joinShift({
-            businessId: bId,
-            workstationId: wId,
-            operatorMemberId: userId,
-            pin,
-          });
-          if (!joinRes.ok) {
-            return { ok: false, error: joinRes.message };
-          }
-          if (typeof window !== "undefined") {
-            sessionStorage.setItem(
-              "cash_control_v2_terminal_session",
-              JSON.stringify({
-                token: joinRes.data.session_token,
-                workstationId: wId,
-                operatorMemberId: joinRes.data.operator_member_id,
-                operatorName: userName,
-              }),
-            );
-          }
-        }
-      } catch (err) {
-        console.error("Error gestionando turno en estación:", err);
-      }
-    }
-
+    // Regla 16.3 y 16.5: Validar el PIN en /workstation únicamente autentica
+    // al operador en estado "Sin participación" y NUNCA abre un turno automáticamente.
     return { ok: true };
   };
 
@@ -349,7 +311,7 @@ export function WorkstationPage() {
           userId: user.userId,
           userName: user.userName,
           systemRole: user.systemRole,
-          hasActiveParticipation: true,
+          hasActiveParticipation: false,
         });
       }
       setModalOpen(false);
@@ -364,19 +326,21 @@ export function WorkstationPage() {
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-col bg-brand-surface">
+    <div className="app-surface flex min-h-screen flex-col">
       {/* Header / Nav superior */}
-      <nav className="border-b border-slate-800 bg-slate-900 animate-fade-in">
+      <nav className="border-b border-slate-800 bg-[#0b1222] animate-fade-in">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <ShieldCheck className="h-6 w-6 text-white" />
+            <span className="cc-brand-badge flex h-10 w-10 items-center justify-center rounded-xl text-white">
+              <ShieldCheck className="h-5 w-5" />
+            </span>
 
             <div>
               <h1 className="text-xl font-bold text-white">Control de caja</h1>
 
               <p className="text-sm text-slate-400">
                 {ownerSession
-                  ? `${ownerSession.business.commercialName} &bull; Estación de Trabajo`
+                  ? `${ownerSession.business.commercialName} · Estación de Trabajo`
                   : "Identificación de Sesión y Acceso"}
               </p>
             </div>
@@ -394,9 +358,11 @@ export function WorkstationPage() {
               </div>
 
               <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200">
-                <span className="h-2 w-2 rounded-full bg-brand-responsible animate-pulse-soft" />
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse-soft" />
                 Estación activa
               </span>
+
+              <ThemeToggle variant="dark-nav" />
 
               <button
                 type="button"
@@ -409,9 +375,10 @@ export function WorkstationPage() {
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
+              <ThemeToggle variant="dark-nav" />
               <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-                Requiere Sesión de Dueño
+                Requiere sesión
               </span>
             </div>
           )}
@@ -421,11 +388,30 @@ export function WorkstationPage() {
       {/* Main content */}
       <main className="flex-1 px-4 py-8 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-4xl space-y-6">
+          {sessionExpiredNotice && (
+            <div
+              role="alert"
+              className="cc-panel-inset flex items-start gap-3 rounded-2xl border-amber-300/90 p-4 text-sm dark:border-amber-500/40"
+            >
+              <IconBadge icon={AlertTriangle} tone="amber" size="sm" />
+              <div className="space-y-0.5">
+                <p className="font-bold text-amber-900 dark:text-amber-200">
+                  Tu sesión expiró
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  Por seguridad, las sesiones web vencen después de 24 horas.
+                  Vuelve a iniciar sesión para continuar; cualquier turno
+                  abierto permanece intacto.
+                </p>
+              </div>
+            </div>
+          )}
+
           {isOwnerAuthChecking ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
-              <div className="h-6 w-6 mx-auto animate-spin rounded-full border-2 border-slate-900 border-t-transparent" />
-              <p className="mt-3 text-sm text-slate-500">
-                Comprobando sesión del dueño en PostgreSQL local...
+            <div className="cc-surface-card p-12 text-center">
+              <div className="h-6 w-6 mx-auto animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+              <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+                Verificando sesión activa...
               </p>
             </div>
           ) : !ownerSession ? (
@@ -433,89 +419,74 @@ export function WorkstationPage() {
             <OwnerLoginForm onLoginSuccess={handleLoginSuccess} />
           ) : (
             /* Pasos 2 a 11: Operación completa de la terminal */
-            <>
-              {/* Active participants container */}
-              <div className="rounded-2xl border border-brand-border bg-white p-5 shadow-sm sm:p-6">
-                <section>
-                  <div className="mb-5 flex items-center justify-between">
-                    <div>
-                      <h3 className="text-lg font-semibold text-brand-text">
-                        Control de usuarios (
-                        {ownerSession.business.commercialName})
-                      </h3>
-
-                      <p className="mt-1 text-sm text-brand-text-muted">
-                        {isSessionLoading ? (
-                          "Cargando..."
-                        ) : (
-                          <>
-                            {activeParticipants.length}{" "}
-                            {activeParticipants.length === 1
-                              ? "usuario activo"
-                              : "usuarios activos"}
-                          </>
-                        )}
-                      </p>
-                    </div>
+            <SurfaceCard
+              title={`Control de usuarios (${ownerSession.business.commercialName})`}
+              subtitle={
+                isSessionLoading
+                  ? "Cargando..."
+                  : `${activeParticipants.length} ${
+                      activeParticipants.length === 1
+                        ? "usuario activo"
+                        : "usuarios activos"
+                    }`
+              }
+              icon={Users}
+              iconTone="blue"
+            >
+              <div className="space-y-3">
+                {isSessionLoading ? (
+                  <div className="cc-panel-inset flex min-h-30 animate-pulse flex-col items-center justify-center rounded-xl p-6">
+                    <div className="mb-2 h-4 w-32 rounded bg-slate-200 dark:bg-slate-700" />
+                    <div className="h-3 w-48 rounded bg-slate-200 dark:bg-slate-700" />
                   </div>
+                ) : (
+                  <>
+                    {activeParticipants.map((participant, index) => (
+                      <ActiveParticipantCard
+                        key={participant.id}
+                        participant={participant}
+                        isResponsible={
+                          participant.participationType === "responsible"
+                        }
+                        onSelect={() =>
+                          handleActiveParticipantClick(participant)
+                        }
+                        index={index + 1}
+                        avatar={getUserAvatar(participant.userId)}
+                      />
+                    ))}
 
-                  <div className="space-y-3">
-                    {isSessionLoading ? (
-                      <div className="rounded-xl border border-brand-border bg-slate-50 p-6 flex flex-col items-center justify-center min-h-30 animate-pulse">
-                        <div className="h-4 w-32 bg-slate-200 rounded mb-2"></div>
-                        <div className="h-3 w-48 bg-slate-200 rounded"></div>
+                    {activeParticipants.length === 0 && (
+                      <div className="cc-panel-inset rounded-xl border-dashed p-8 text-center">
+                        <UserRound className="mx-auto h-8 w-8 text-slate-400 dark:text-slate-500" />
+
+                        <p className="mt-2 font-semibold text-slate-900 dark:text-white">
+                          No hay participantes activos
+                        </p>
+
+                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                          Inicia una jornada o incorpórate como participante.
+                        </p>
                       </div>
-                    ) : (
-                      <>
-                        {activeParticipants.map((participant, index) => (
-                          <ActiveParticipantCard
-                            key={participant.id}
-                            participant={participant}
-                            isResponsible={
-                              participant.participationType === "responsible"
-                            }
-                            onSelect={() =>
-                              handleActiveParticipantClick(participant)
-                            }
-                            index={index + 1}
-                            avatar={getUserAvatar(participant.userId)}
-                          />
-                        ))}
-
-                        {activeParticipants.length === 0 && (
-                          <div className="rounded-xl border border-dashed border-brand-border bg-white p-8 text-center">
-                            <UserRound className="mx-auto h-8 w-8 text-brand-text-muted" />
-
-                            <p className="mt-2 font-medium text-brand-text">
-                              No hay participantes activos
-                            </p>
-
-                            <p className="text-sm text-brand-text-muted">
-                              Inicia una jornada o incorpórate como
-                              participante.
-                            </p>
-                          </div>
-                        )}
-                      </>
                     )}
-                  </div>
-                </section>
-
-                {/* Join another user */}
-                <div
-                  className="mt-6 animate-fade-in-up opacity-0"
-                  style={{
-                    animationDelay: `${(activeParticipants.length + 1) * 0.08}s`,
-                    animationFillMode: "forwards",
-                  }}
-                >
-                  <JoinAnotherUserCard
-                    onClick={handleJoinClick}
-                    index={activeParticipants.length + 1}
-                  />
-                </div>
+                  </>
+                )}
               </div>
-            </>
+
+              {/* Join another user */}
+              <div
+                className="mt-6 animate-fade-in-up opacity-0"
+                style={{
+                  animationDelay: `${(activeParticipants.length + 1) * 0.08}s`,
+                  animationFillMode: "forwards",
+                }}
+              >
+                <JoinAnotherUserCard
+                  onClick={handleJoinClick}
+                  index={activeParticipants.length + 1}
+                />
+              </div>
+            </SurfaceCard>
           )}
         </div>
       </main>

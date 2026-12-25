@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { useMockSession } from "@/components/session/MockSessionContext";
 
 type OwnerOnlyGuardProps = {

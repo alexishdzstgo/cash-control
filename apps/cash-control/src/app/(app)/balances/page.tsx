@@ -1,10 +1,10 @@
-import { ParticipationGuard } from "@/components/participation/ParticipationGuard";
 import { BalancesPage } from "@/components/balances/BalancesPage";
+import { OwnerOnlyGuard } from "@/components/guards/OwnerOnlyGuard";
 
 export default function BalancesRoute() {
   return (
-    <ParticipationGuard>
+    <OwnerOnlyGuard>
       <BalancesPage />
-    </ParticipationGuard>
+    </OwnerOnlyGuard>
   );
 }

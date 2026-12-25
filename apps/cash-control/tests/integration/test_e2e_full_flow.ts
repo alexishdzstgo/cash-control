@@ -131,8 +131,13 @@ async function main() {
     assert(jsonA.ok, "Respuesta debe ser exitosa");
     assert.strictEqual(jsonA.data.ownerUserId, OWNER_A_AUTH);
     assert.strictEqual(jsonA.data.business.id, BIZ_A_ID);
-    assert(jsonA.data.sessionToken.includes("."), "Debe generar token firmado HMAC-SHA256");
-    ownerTokenA = jsonA.data.sessionToken;
+    const cookieA = resA.headers.get("set-cookie") ?? "";
+    const tokenA = cookieA.match(/cash_control_owner_session=([^;]+)/)?.[1];
+    assert(
+      tokenA && tokenA.includes("."),
+      "Debe emitir cookie HttpOnly con token firmado HMAC-SHA256",
+    );
+    ownerTokenA = tokenA;
     console.log(`  ✓ 1.3 Dueño Empresa A autenticado: ${jsonA.data.email} (${jsonA.data.business.commercialName}).`);
 
     // 1.4 Login exitoso Dueño Empresa B
@@ -146,7 +151,13 @@ async function main() {
     const jsonB = (await resB.json()) as V2ApiResponse<OwnerLoginResult>;
     assert(jsonB.ok);
     assert.strictEqual(jsonB.data.business.id, BIZ_B_ID);
-    ownerTokenB = jsonB.data.sessionToken;
+    const cookieB = resB.headers.get("set-cookie") ?? "";
+    const tokenB = cookieB.match(/cash_control_owner_session=([^;]+)/)?.[1];
+    assert(
+      tokenB && tokenB.includes("."),
+      "Debe emitir cookie HttpOnly para Empresa B",
+    );
+    ownerTokenB = tokenB;
     console.log(`  ✓ 1.4 Dueño Empresa B autenticado: ${jsonB.data.email} (${jsonB.data.business.commercialName}).`);
   }
 

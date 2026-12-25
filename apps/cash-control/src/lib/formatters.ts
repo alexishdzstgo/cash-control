@@ -50,6 +50,14 @@ export function formatCurrencyInputValue(value: string): string {
   return editableCurrencyFormatter.format(Number(normalizedValue));
 }
 
+export function capitalizeWordsInput(value: string): string {
+  return value.replace(
+    /(^|\s)(\p{L})/gu,
+    (_, prefix: string, letter: string) =>
+      `${prefix}${letter.toLocaleUpperCase("es-MX")}`,
+  );
+}
+
 export function formatDateTime(value: string | Date) {
   const date = value instanceof Date ? value : new Date(value);
 

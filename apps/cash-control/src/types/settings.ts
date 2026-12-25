@@ -18,9 +18,11 @@ export type OperationSettings = {
   carryFinalCashToNextShift: boolean;
   depositPrefix: string;
   withdrawalPrefix: string;
+  otherPrefix?: string;
   folioLength: number;
   depositPreview: string;
   withdrawalPreview: string;
+  otherPreview?: string;
 };
 
 export type SettingsState = {

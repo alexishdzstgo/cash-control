@@ -7,9 +7,10 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-manrope);
   --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
+  --font-heading: var(--font-manrope);
+  --font-numbers: var(--font-manrope);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -139,7 +140,7 @@
 }
 
 :root {
-  --background: #eef4fb;
+  --background: #f8fafc;
   --foreground: #0f172a;
   --card: #ffffff;
   --card-foreground: #0f172a;
@@ -147,33 +148,33 @@
   --popover-foreground: #0f172a;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --secondary: #f8fafc;
+  --secondary: #f1f5f9;
   --secondary-foreground: #0f172a;
   --muted: #f8fafc;
   --muted-foreground: #64748b;
-  --accent: #f8fafc;
+  --accent: #f1f5f9;
   --accent-foreground: #0f172a;
   --destructive: #ef4444;
   --border: #e2e8f0;
   --input: #e2e8f0;
   --ring: #93c5fd;
   --chart-1: #2563eb;
-  --chart-2: #64748b;
-  --chart-3: #94a3b8;
-  --chart-4: #475569;
-  --chart-5: #1e40af;
-  --radius: 0.625rem;
-  --sidebar: #0f172a;
+  --chart-2: #10b981;
+  --chart-3: #8b5cf6;
+  --chart-4: #f59e0b;
+  --chart-5: #f43f5e;
+  --radius: 0.75rem;
+  --sidebar: #0b1222;
   --sidebar-foreground: #f8fafc;
   --sidebar-primary: #2563eb;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #1e293b;
   --sidebar-accent-foreground: #f8fafc;
-  --sidebar-border: #334155;
+  --sidebar-border: #1e293b;
   --sidebar-ring: #93c5fd;
 
-  /* Cash Control Surface System v1 */
-  --surface-app: #eef4fb;
+  /* Cash Control Surface System v2 — Light Mode (D Bank Slate) */
+  --surface-app: #f8fafc;
   --surface-dark: #0f172a;
   --surface-card: #ffffff;
   --surface-neutral: #f8fafc;
@@ -250,59 +251,476 @@
   --brand-border: #e2e8f0;
   --brand-text: #0f172a;
   --brand-text-muted: #64748b;
-  --brand-responsible: #059669;
-  --brand-responsible-soft: #ecfdf5;
-  --brand-responsible-border: #a7f3d0;
+  --brand-responsible: #067653;
+  --brand-responsible-soft: #c6f6e4;
+  --brand-responsible-border: rgba(12, 166, 120, 0.1);
 
   --brand-support: #7c3aed;
   --brand-support-soft: #f5f3ff;
   --brand-support-border: #ddd6fe;
+
+  /* ============================================================
+     TOKENS CENTRALIZADOS FINTECH (Light Mode)
+     Cambiar un token aquí actualiza Sidebar, Header, Tooltips,
+     botones, bordes y estados activos en toda la aplicación.
+     ============================================================ */
+  --ease-fintech: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-sidebar: cubic-bezier(0.25, 1, 0.35, 1);
+  --duration-fast: 150ms;
+  --duration-base: 240ms;
+  --duration-sidebar: 340ms;
+  --glass-blur: 0px;
+  --glass-tooltip-blur: 0px;
+  --chrome-item-radius: 0.5rem;
+  --chrome-item-size: 0.875rem;
+  --chrome-item-tracking: 0;
+
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-secondary: #4f46e5;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-border: rgba(37, 99, 235, 0.22);
+  --accent-glow: rgba(37, 99, 235, 0.32);
+
+  /* Sidebar: identidad oscura sólida y nítida unificada en Modo Claro y Modo Oscuro */
+  --chrome-glass-bg: #0b1222;
+  --chrome-glass-border: #1e293b;
+  --chrome-divider: #1e293b;
+  --chrome-ambient-glow: none;
+
+  --chrome-title: #f8fafc;
+  --chrome-subtitle: #94a3b8;
+  --chrome-group-label: #64748b;
+  --chrome-item-text: #cbd5e1;
+  --chrome-item-icon: #94a3b8;
+  --chrome-item-hover-bg: rgba(148, 163, 184, 0.1);
+  --chrome-item-hover-text: #f8fafc;
+  --chrome-item-hover-icon: #60a5fa;
+
+  --chrome-active-bg: linear-gradient(
+    90deg,
+    rgba(59, 130, 246, 0.24) 0%,
+    rgba(99, 102, 241, 0.12) 100%
+  );
+  --chrome-active-text: #ffffff;
+  --chrome-active-icon: #60a5fa;
+  --chrome-active-border: rgba(96, 165, 250, 0.34);
+  --chrome-active-indicator: #60a5fa;
+
+  /* Header y controles adaptativos (Light Mode) */
+  --chrome-header-bg: #ffffff;
+  --chrome-header-border: #e2e8f0;
+  --chrome-control-bg: #ffffff;
+  --chrome-control-border: #e2e8f0;
+  --chrome-control-text: #475569;
+  --chrome-control-hover-bg: #f8fafc;
+  --chrome-control-hover-text: #0f172a;
+
+  /* Controles dentro del Sidebar oscuro */
+  --sidebar-control-bg: #162033;
+  --sidebar-control-border: #25334d;
+  --sidebar-control-text: #cbd5e1;
+  --sidebar-control-hover-bg: #1e2d47;
+  --sidebar-control-hover-text: #93c5fd;
+  --sidebar-overlay-shadow: 12px 0 32px -6px rgba(2, 6, 23, 0.45);
+
+  /* Estados semánticos financieros centralizados (Light Mode — sin borde visible) */
+  --status-ok-bg: #c6f6e4;
+  --status-ok-border: transparent;
+  --status-ok-text: #067653;
+  --status-ok-dot: #0ca678;
+
+  /* Pastillas de saldos en barra superior (Light Mode — superficie limpia + ícono squircle) */
+  --header-balance-ok-bg: transparent;
+  --header-balance-ok-border: transparent;
+  --header-balance-ok-label: #64748b;
+  --header-balance-ok-value: #0f172a;
+  --header-balance-ok-dot: #0ca678;
+
+  --status-warn-bg: rgba(245, 158, 11, 0.17);
+  --status-warn-border: transparent;
+  --status-warn-text: #b45309;
+  --status-warn-dot: #d97706;
+
+  --status-crit-bg: rgba(239, 68, 68, 0.16);
+  --status-crit-border: transparent;
+  --status-crit-text: #b91c1c;
+  --status-crit-dot: #dc2626;
+
+  --status-neutral-bg: #f8fafc;
+  --status-neutral-border: #e2e8f0;
+
+  /* Íconos squircle tintados centralizados (Light Mode — paleta D Bank) */
+  --icon-badge-mint-bg: #d1fae5;
+  --icon-badge-mint-fg: #10b981;
+  --icon-badge-amber-bg: #fef3c7;
+  --icon-badge-amber-fg: #b45309;
+  --icon-badge-blue-bg: #e0f2fe;
+  --icon-badge-blue-fg: #0369a1;
+  --icon-badge-rose-bg: #ffe4e6;
+  --icon-badge-rose-fg: #be123c;
+  --icon-badge-violet-bg: #ede9fe;
+  --icon-badge-violet-fg: #6d28d9;
+  --icon-badge-neutral-bg: #f1f5f9;
+  --icon-badge-neutral-fg: #475569;
+
+  --panel-inset-bg: #f8fafc;
+  --panel-inset-border: #e2e8f0;
+
+  /* Tarjetas KPI elevadas con halo difuminado centralizado (Light Mode) */
+  --kpi-card-bg: #ffffff;
+  --kpi-card-border: #e2e8f0;
+  --kpi-card-hover-border: #cbd5e1;
+  --kpi-halo-opacity: 0.18;
+  --kpi-halo-hover-opacity: 0.36;
+  --kpi-glow-mint: 0 2px 10px -3px rgba(16, 185, 129, 0.16);
+  --kpi-glow-amber: 0 2px 12px -3px rgba(245, 158, 11, 0.22);
+  --kpi-glow-rose: 0 2px 12px -3px rgba(244, 63, 94, 0.24);
+  --kpi-glow-blue: 0 2px 10px -3px rgba(14, 165, 233, 0.16);
+  --kpi-glow-violet: 0 2px 10px -3px rgba(139, 92, 246, 0.16);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.488 0.243 264.376);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #0f172a;
+  --foreground: #f8fafc;
+  --card: #1e293b;
+  --card-foreground: #f8fafc;
+  --popover: #1e293b;
+  --popover-foreground: #f8fafc;
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --secondary: #334155;
+  --secondary-foreground: #f8fafc;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+  --accent: #334155;
+  --accent-foreground: #f8fafc;
+  --destructive: #f87171;
+  --border: #334155;
+  --input: #334155;
+  --ring: #60a5fa;
+  --chart-1: #38bdf8;
+  --chart-2: #34d399;
+  --chart-3: #a78bfa;
+  --chart-4: #fbbf24;
+  --chart-5: #fb7185;
+  --sidebar: #0b1222;
+  --sidebar-foreground: #f8fafc;
+  --sidebar-primary: #3b82f6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #1e293b;
+  --sidebar-ring: #60a5fa;
 
-  /* Marca Xolobit - modo oscuro */
+  /* Cash Control Surface System v2 — Dark Mode (D Bank Slate 900/800/700) */
+  --surface-app: #0f172a;
+  --surface-dark: #0b1222;
+  --surface-card: #1e293b;
+  --surface-neutral: #0f172a;
+  --surface-border: #334155;
+  --surface-border-strong: #475569;
+  --surface-text-primary: #f8fafc;
+  --surface-text-secondary: #94a3b8;
+  --surface-text-label: #cbd5e1;
+  --surface-text-subtle: #64748b;
+  --surface-primary-action: #2563eb;
+  --surface-primary-action-hover: #3b82f6;
+
+  /* Retiros / Depósitos / Pendientes en modo oscuro */
+  --withdrawal-soft: #0f172a;
+  --withdrawal-border: #334155;
+  --withdrawal-text: #e2e8f0;
+  --deposit-soft: rgba(37, 99, 235, 0.16);
+  --deposit-border: rgba(59, 130, 246, 0.35);
+  --deposit-text: #93c5fd;
+  --pending-soft: rgba(245, 158, 11, 0.16);
+  --pending-border: rgba(251, 191, 36, 0.35);
+  --pending-text: #fcd34d;
+
+  /* Marca Xolobit — modo oscuro */
   --brand-primary: #8b5cf6;
   --brand-primary-hover: #a78bfa;
-  --brand-primary-soft: #2e1065;
+  --brand-primary-soft: rgba(139, 92, 246, 0.18);
   --brand-primary-ring: #6d28d9;
   --brand-surface: #0f172a;
-  --brand-border: #1e293b;
-  --brand-text: #f1f5f9;
+  --brand-border: #334155;
+  --brand-text: #f8fafc;
   --brand-text-muted: #94a3b8;
-  --brand-responsible: #10b981;
-  --brand-responsible-soft: #064e3b;
+  --brand-responsible: #6ee7b7;
+  --brand-responsible-soft: rgba(16, 185, 129, 0.15);
+  --brand-responsible-border: transparent;
+  --brand-support: #c4b5fd;
+  --brand-support-soft: rgba(139, 92, 246, 0.15);
+  --brand-support-border: rgba(167, 139, 250, 0.35);
+
+  /* TOKENS CENTRALIZADOS FINTECH (Dark Mode — D Bank Slate 800 Header & Controls) */
+  --accent-primary: #3b82f6;
+  --accent-primary-hover: #60a5fa;
+  --accent-secondary: #6366f1;
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --accent-border: rgba(96, 165, 250, 0.32);
+  --accent-glow: rgba(59, 130, 246, 0.5);
+
+  --chrome-header-bg: #1e293b;
+  --chrome-header-border: #334155;
+
+  --chrome-control-bg: #1e293b;
+  --chrome-control-border: #334155;
+  --chrome-control-text: #cbd5e1;
+  --chrome-control-hover-bg: #334155;
+  --chrome-control-hover-text: #93c5fd;
+
+  /* Estados semánticos financieros centralizados (Dark Mode) */
+  --status-ok-bg: rgba(16, 185, 129, 0.15);
+  --status-ok-border: transparent;
+  --status-ok-text: #6ee7b7;
+  --status-ok-dot: #34d399;
+
+  /* Pastillas de saldos en barra superior (Dark Mode) */
+  --header-balance-ok-bg: transparent;
+  --header-balance-ok-border: transparent;
+  --header-balance-ok-label: #94a3b8;
+  --header-balance-ok-value: #f8fafc;
+  --header-balance-ok-dot: #34d399;
+
+  --status-warn-bg: rgba(245, 158, 11, 0.16);
+  --status-warn-border: transparent;
+  --status-warn-text: #fcd34d;
+  --status-warn-dot: #f59e0b;
+
+  --status-crit-bg: rgba(244, 63, 94, 0.18);
+  --status-crit-border: transparent;
+  --status-crit-text: #fda4af;
+  --status-crit-dot: #f43f5e;
+
+  --status-neutral-bg: #0f172a;
+  --status-neutral-border: #334155;
+
+  /* Íconos squircle tintados centralizados (Dark Mode — paleta D Bank) */
+  --icon-badge-mint-bg: rgba(16, 185, 129, 0.15);
+  --icon-badge-mint-fg: #6ee7b7;
+  --icon-badge-amber-bg: rgba(245, 158, 11, 0.15);
+  --icon-badge-amber-fg: #fcd34d;
+  --icon-badge-blue-bg: rgba(14, 165, 233, 0.15);
+  --icon-badge-blue-fg: #7dd3fc;
+  --icon-badge-rose-bg: rgba(244, 63, 94, 0.15);
+  --icon-badge-rose-fg: #fda4af;
+  --icon-badge-violet-bg: rgba(139, 92, 246, 0.15);
+  --icon-badge-violet-fg: #c4b5fd;
+  --icon-badge-neutral-bg: rgba(148, 163, 184, 0.14);
+  --icon-badge-neutral-fg: #cbd5e1;
+
+  --panel-inset-bg: rgba(15, 23, 42, 0.65);
+  --panel-inset-border: #334155;
+
+  /* Tarjetas KPI elevadas con halo difuminado centralizado (Dark Mode) */
+  --kpi-card-bg: #1e293b;
+  --kpi-card-border: #334155;
+  --kpi-card-hover-border: #475569;
+  --kpi-halo-opacity: 0.22;
+  --kpi-halo-hover-opacity: 0.42;
+  --kpi-glow-mint:
+    0 0 22px -6px rgba(16, 185, 129, 0.28), inset 0 1px 0
+    rgba(255, 255, 255, 0.04);
+  --kpi-glow-amber:
+    0 0 22px -6px rgba(245, 158, 11, 0.3), inset 0 1px 0
+    rgba(255, 255, 255, 0.04);
+  --kpi-glow-rose:
+    0 0 22px -6px rgba(244, 63, 94, 0.36), inset 0 1px 0
+    rgba(255, 255, 255, 0.04);
+  --kpi-glow-blue:
+    0 0 22px -6px rgba(14, 165, 233, 0.28), inset 0 1px 0
+    rgba(255, 255, 255, 0.04);
+  --kpi-glow-violet:
+    0 0 22px -6px rgba(139, 92, 246, 0.28), inset 0 1px 0
+    rgba(255, 255, 255, 0.04);
+}
+
+/* Adaptación armónica global de superficies en Modo Oscuro (D Bank Slate 900/800/700, preservando recibos imprimibles) */
+.dark :not(.receipt-document):not(.receipt-document *) {
+  scrollbar-color: #475569 #0f172a;
+}
+
+.dark .bg-white:not(.receipt-document):not(.receipt-document *) {
+  background-color: #1e293b;
+}
+
+.dark .bg-slate-50:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-50\/40:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-50\/50:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-50\/60:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-50\/70:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-50\/80:not(.receipt-document):not(.receipt-document *) {
+  background-color: rgba(15, 23, 42, 0.65);
+}
+
+.dark .bg-slate-100:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-100\/50:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-100\/60:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-100\/70:not(.receipt-document):not(.receipt-document *),
+.dark .bg-slate-100\/80:not(.receipt-document):not(.receipt-document *) {
+  background-color: #334155;
+}
+
+.dark .border-slate-200:not(.receipt-document):not(.receipt-document *),
+.dark .border-slate-200\/80:not(.receipt-document):not(.receipt-document *) {
+  border-color: #334155;
+}
+
+.dark .border-slate-100:not(.receipt-document):not(.receipt-document *) {
+  border-color: #293548;
+}
+
+.dark .border-slate-300:not(.receipt-document):not(.receipt-document *) {
+  border-color: #475569;
+}
+
+.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #334155;
+}
+
+.dark .text-slate-950:not(.receipt-document):not(.receipt-document *),
+.dark .text-slate-900:not(.receipt-document):not(.receipt-document *) {
+  color: #f8fafc;
+}
+
+.dark .text-slate-800:not(.receipt-document):not(.receipt-document *) {
+  color: #e2e8f0;
+}
+
+.dark .text-slate-700:not(.receipt-document):not(.receipt-document *) {
+  color: #cbd5e1;
+}
+
+.dark .text-slate-600:not(.receipt-document):not(.receipt-document *) {
+  color: #94a3b8;
+}
+
+.dark .text-slate-500:not(.receipt-document):not(.receipt-document *) {
+  color: #94a3b8;
+}
+
+.dark .hover\:bg-slate-50:hover,
+.dark .hover\:bg-slate-50\/70:hover,
+.dark .hover\:bg-slate-100:hover {
+  background-color: #293548;
+}
+
+.dark .bg-emerald-50,
+.dark .bg-emerald-50\/25,
+.dark .bg-emerald-50\/30,
+.dark .bg-emerald-50\/35,
+.dark .bg-emerald-50\/40,
+.dark .bg-emerald-50\/50,
+.dark .bg-emerald-50\/60,
+.dark .bg-emerald-50\/70,
+.dark .bg-emerald-50\/80,
+.dark .bg-emerald-50\/90,
+.dark .bg-emerald-100 {
+  background-color: var(--status-ok-bg);
+}
+.dark .border-emerald-200,
+.dark .border-emerald-200\/80,
+.dark .border-emerald-300 {
+  border-color: rgba(52, 211, 153, 0.3);
+}
+.dark .text-emerald-950,
+.dark .text-emerald-900,
+.dark .text-emerald-800,
+.dark .text-emerald-700 {
+  color: var(--status-ok-text);
+}
+
+.dark .bg-amber-50,
+.dark .bg-amber-50\/30,
+.dark .bg-amber-50\/40,
+.dark .bg-amber-50\/50,
+.dark .bg-amber-50\/60,
+.dark .bg-amber-50\/70,
+.dark .bg-amber-50\/80,
+.dark .bg-amber-50\/90,
+.dark .bg-amber-100 {
+  background-color: var(--status-warn-bg);
+}
+.dark .border-amber-200,
+.dark .border-amber-300,
+.dark .border-amber-100 {
+  border-color: rgba(251, 191, 36, 0.32);
+}
+.dark .text-amber-950,
+.dark .text-amber-900,
+.dark .text-amber-800,
+.dark .text-amber-800\/90,
+.dark .text-amber-700 {
+  color: var(--status-warn-text);
+}
+
+.dark .bg-rose-50,
+.dark .bg-rose-50\/40,
+.dark .bg-rose-50\/60,
+.dark .bg-rose-100,
+.dark .bg-red-50,
+.dark .bg-red-50\/30,
+.dark .bg-red-50\/40,
+.dark .bg-red-50\/50,
+.dark .bg-red-50\/60,
+.dark .bg-red-50\/70,
+.dark .bg-red-100 {
+  background-color: var(--status-crit-bg);
+}
+.dark .border-rose-200,
+.dark .border-rose-300,
+.dark .border-red-200,
+.dark .border-red-300 {
+  border-color: rgba(251, 113, 133, 0.35);
+}
+.dark .text-rose-900,
+.dark .text-rose-800,
+.dark .text-rose-700,
+.dark .text-red-950,
+.dark .text-red-900,
+.dark .text-red-800,
+.dark .text-red-700,
+.dark .text-red-600 {
+  color: var(--status-crit-text);
+}
+
+.dark .bg-blue-50,
+.dark .bg-blue-50\/50,
+.dark .bg-blue-50\/60,
+.dark .bg-blue-50\/70,
+.dark .bg-blue-100,
+.dark .bg-sky-50,
+.dark .bg-indigo-50,
+.dark .bg-violet-50 {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+.dark .border-blue-200,
+.dark .border-blue-300,
+.dark .border-sky-200,
+.dark .border-indigo-200,
+.dark .border-violet-200 {
+  border-color: rgba(96, 165, 250, 0.32);
+}
+.dark .text-blue-950,
+.dark .text-blue-900,
+.dark .text-blue-800,
+.dark .text-blue-700,
+.dark .text-sky-700,
+.dark .text-indigo-700 {
+  color: #93c5fd;
+}
+
+.dark button.bg-slate-900,
+.dark a.bg-slate-900 {
+  background-color: #2563eb;
+}
+
+.dark button.hover\:bg-slate-800:hover,
+.dark a.hover\:bg-slate-800:hover {
+  background-color: #1d4ed8;
 }
 
 @layer base {
@@ -318,8 +736,14 @@
     @apply font-sans;
   }
 
-  /* Números tabulares para montos y valores numéricos */
-  .tabular-nums,
+  /* Tipografía enfocada para montos, cifras y valores KPI en toda la aplicación */
+  .tabular-nums:not(.font-mono),
+  .cc-amount {
+    font-family: var(--font-numbers), var(--font-sans), sans-serif;
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.02em;
+  }
+
   .font-mono,
   [class*="text-3xl"],
   [class*="text-4xl"],
@@ -349,18 +773,467 @@
   Sidebar:           15px
 */
 
-/* Fondo estándar de la aplicación */
+/* Fondo estándar de la aplicación con profundidad ambiental sutil para realzar superficies glass */
 .app-surface {
   background-color: var(--background);
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(37, 99, 235, 0.07), transparent 40%),
+    radial-gradient(circle at 100% 0%, rgba(79, 70, 229, 0.05), transparent 36%);
+}
+
+.dark .app-surface {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(59, 130, 246, 0.12), transparent 42%),
+    radial-gradient(
+      circle at 100% 0%,
+      rgba(99, 102, 241, 0.08),
+      transparent 38%
+    );
+}
+
+/* ============================================================
+   SISTEMA CENTRALIZADO DE CHROME FINTECH (Sidebar + Header)
+   ============================================================ */
+.cc-sidebar-glass {
+  background-color: var(--chrome-glass-bg);
+  background-image: var(--chrome-ambient-glow);
+  border-right: 1px solid var(--chrome-glass-border);
+  transition:
+    width var(--duration-sidebar) var(--ease-sidebar),
+    box-shadow var(--duration-sidebar) var(--ease-sidebar),
+    background-color var(--duration-base) var(--ease-fintech),
+    border-color var(--duration-base) var(--ease-fintech);
+}
+
+.cc-sidebar-overlay-shadow {
+  box-shadow: var(--sidebar-overlay-shadow);
+}
+
+.cc-sidebar-rail {
+  transition: width var(--duration-sidebar) var(--ease-sidebar);
+}
+
+.cc-sidebar-reveal {
+  transition:
+    opacity calc(var(--duration-sidebar) - 60ms) var(--ease-sidebar),
+    max-width var(--duration-sidebar) var(--ease-sidebar),
+    transform var(--duration-sidebar) var(--ease-sidebar),
+    margin var(--duration-sidebar) var(--ease-sidebar);
+}
+
+.cc-sidebar-group-heading {
+  transition:
+    opacity calc(var(--duration-sidebar) - 60ms) var(--ease-sidebar),
+    max-height var(--duration-sidebar) var(--ease-sidebar),
+    margin var(--duration-sidebar) var(--ease-sidebar);
+}
+
+.cc-header-glass {
+  background-color: var(--chrome-header-bg);
+  border-bottom: 1px solid var(--chrome-header-border);
+  transition:
+    background-color var(--duration-base) var(--ease-fintech),
+    border-color var(--duration-base) var(--ease-fintech);
+}
+
+.cc-sidebar-glass .cc-chrome-control {
+  background-color: var(--sidebar-control-bg);
+  border-color: var(--sidebar-control-border);
+  color: var(--sidebar-control-text);
+}
+
+.cc-sidebar-glass .cc-chrome-control:hover {
+  background-color: var(--sidebar-control-hover-bg);
+  border-color: var(--accent-border);
+  color: var(--sidebar-control-hover-text);
+}
+
+.cc-sidebar-glass .cc-chrome-control-pinned {
+  background-color: var(--accent-soft);
+  border-color: var(--chrome-active-border);
+  color: var(--chrome-active-icon);
+}
+
+.cc-brand-badge {
+  background: linear-gradient(
+    135deg,
+    var(--accent-primary) 0%,
+    var(--accent-secondary) 100%
+  );
+  box-shadow: 0 4px 12px -2px var(--accent-glow);
+}
+
+.cc-chrome-control {
+  background-color: var(--chrome-control-bg);
+  border: 1px solid var(--chrome-control-border);
+  color: var(--chrome-control-text);
+  transition:
+    background-color var(--duration-fast) var(--ease-fintech),
+    border-color var(--duration-fast) var(--ease-fintech),
+    color var(--duration-fast) var(--ease-fintech),
+    transform var(--duration-fast) var(--ease-fintech);
+}
+
+.cc-chrome-control:hover {
+  background-color: var(--chrome-control-hover-bg);
+  border-color: var(--accent-border);
+  color: var(--chrome-control-hover-text);
+}
+
+.cc-chrome-control:active {
+  transform: scale(0.95);
+}
+
+.cc-nav-item {
+  border-radius: var(--chrome-item-radius);
+  font-size: var(--chrome-item-size);
+  letter-spacing: var(--chrome-item-tracking);
+  color: var(--chrome-item-text);
+  border: 1px solid transparent;
+  transition:
+    background-color var(--duration-fast) var(--ease-fintech),
+    border-color var(--duration-fast) var(--ease-fintech),
+    color var(--duration-fast) var(--ease-fintech),
+    transform var(--duration-fast) var(--ease-fintech);
+}
+
+.cc-nav-item:hover {
+  background-color: var(--chrome-item-hover-bg);
+  color: var(--chrome-item-hover-text);
+}
+
+.cc-nav-item:active {
+  transform: scale(0.98);
+}
+
+.cc-nav-item .cc-nav-icon {
+  color: var(--chrome-item-icon);
+  transition:
+    color var(--duration-fast) var(--ease-fintech),
+    transform var(--duration-fast) var(--ease-fintech);
+}
+
+.cc-nav-item:hover .cc-nav-icon {
+  color: var(--chrome-item-hover-icon);
+  transform: scale(1.08);
+}
+
+.cc-nav-item .cc-nav-label {
+  transition:
+    transform var(--duration-fast) var(--ease-fintech),
+    opacity var(--duration-base) var(--ease-fintech),
+    max-width var(--duration-base) var(--ease-fintech);
+}
+
+.cc-nav-item:hover .cc-nav-label {
+  transform: translateX(2px);
+}
+
+.cc-nav-item-active {
+  background: var(--chrome-active-bg);
+  border-color: var(--chrome-active-border);
+  color: var(--chrome-active-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.cc-nav-item-active:hover {
+  background: var(--chrome-active-bg);
+  color: var(--chrome-active-text);
+}
+
+.cc-nav-item-active .cc-nav-icon {
+  color: var(--chrome-active-icon);
+}
+
+.cc-nav-item-active:hover .cc-nav-label {
+  transform: none;
+}
+
+.cc-nav-active-bar {
+  background-color: var(--chrome-active-indicator);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+/* Pulso de alerta claramente visible y centralizado para badges críticos y de advertencia */
+@keyframes alertRadarPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+
+.cc-alert-badge-critical {
+  background-color: #f43f5e;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(244, 63, 94, 0.65);
+}
+
+.cc-alert-badge-warning {
+  background-color: #fbbf24;
+  color: #0f172a;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.5);
+}
+
+.cc-alert-radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: alertRadarPulse 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+/* Clases semánticas centralizadas de salud financiera (Header, Bancos, Alertas, Usuario) */
+.cc-balance-ok {
+  background-color: var(--header-balance-ok-bg);
+  border: 1px solid var(--header-balance-ok-border);
+}
+
+.cc-balance-ok-label {
+  color: var(--header-balance-ok-label);
+}
+
+.cc-balance-ok-value {
+  color: var(--header-balance-ok-value);
+}
+
+.cc-balance-ok-dot {
+  background-color: var(--header-balance-ok-dot);
+}
+
+.cc-status-ok {
+  background-color: var(--status-ok-bg);
+  border: 1px solid var(--status-ok-border);
+}
+
+.cc-status-warn {
+  background-color: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+}
+
+.cc-status-crit {
+  background-color: var(--status-crit-bg);
+  border: 1px solid var(--status-crit-border);
+}
+
+.cc-status-neutral {
+  background-color: var(--status-neutral-bg);
+  border: 1px solid var(--status-neutral-border);
+}
+
+.cc-status-ok-text {
+  color: var(--status-ok-text);
+}
+
+.cc-status-warn-text {
+  color: var(--status-warn-text);
+}
+
+.cc-status-crit-text {
+  color: var(--status-crit-text);
+}
+
+.cc-status-ok-dot {
+  background-color: var(--status-ok-dot);
+}
+
+.cc-status-warn-dot {
+  background-color: var(--status-warn-dot);
+}
+
+.cc-status-crit-dot {
+  background-color: var(--status-crit-dot);
+}
+
+/* Sistema centralizado de íconos squircle y paneles neutros interiores */
+.cc-panel-inset {
+  background-color: var(--panel-inset-bg);
+  border: 1px solid var(--panel-inset-border);
+}
+
+/* Tarjetas KPI centralizadas (barra superior, dashboard, reportes) */
+.cc-kpi-card {
+  background-color: var(--kpi-card-bg);
+  border: 1px solid var(--kpi-card-border);
+  transition:
+    border-color var(--duration-fast) var(--ease-fintech),
+    box-shadow var(--duration-fast) var(--ease-fintech),
+    background-color var(--duration-fast) var(--ease-fintech);
+}
+
+.cc-kpi-card:hover {
+  border-color: var(--kpi-card-hover-border);
+}
+
+.cc-kpi-card-mint {
+  box-shadow: var(--kpi-glow-mint);
+}
+
+.cc-kpi-card-amber {
+  border-color: rgba(245, 158, 11, 0.36);
+  box-shadow: var(--kpi-glow-amber);
+}
+
+.cc-kpi-card-rose {
+  border-color: rgba(244, 63, 94, 0.44);
+  box-shadow: var(--kpi-glow-rose);
+}
+
+.cc-kpi-card-blue {
+  box-shadow: var(--kpi-glow-blue);
+}
+
+.cc-kpi-card-violet {
+  box-shadow: var(--kpi-glow-violet);
+}
+
+.cc-icon-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.625rem;
+}
+
+.cc-icon-badge-mint {
+  background-color: var(--icon-badge-mint-bg);
+  color: var(--icon-badge-mint-fg);
+}
+
+.cc-icon-badge-amber {
+  background-color: var(--icon-badge-amber-bg);
+  color: var(--icon-badge-amber-fg);
+}
+
+.cc-icon-badge-blue {
+  background-color: var(--icon-badge-blue-bg);
+  color: var(--icon-badge-blue-fg);
+}
+
+.cc-icon-badge-rose {
+  background-color: var(--icon-badge-rose-bg);
+  color: var(--icon-badge-rose-fg);
+}
+
+.cc-icon-badge-violet {
+  background-color: var(--icon-badge-violet-bg);
+  color: var(--icon-badge-violet-fg);
+}
+
+.cc-icon-badge-neutral {
+  background-color: var(--icon-badge-neutral-bg);
+  color: var(--icon-badge-neutral-fg);
+}
+
+/* Halo difuminado detrás de tarjetas KPI (estilo D Bank — Light & Dark centralizado) */
+.cc-glow-wrap {
+  position: relative;
+}
+
+.cc-glow-backdrop {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  filter: blur(8px);
+  opacity: var(--kpi-halo-opacity);
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-fintech);
+}
+
+.cc-glow-wrap:hover > .cc-glow-backdrop {
+  opacity: var(--kpi-halo-hover-opacity);
+}
+
+.cc-glow-mint {
+  background-image: linear-gradient(90deg, #10b981, #22c55e);
+}
+
+.cc-glow-blue {
+  background-image: linear-gradient(90deg, #0ea5e9, #3b82f6);
+}
+
+.cc-glow-violet {
+  background-image: linear-gradient(90deg, #8b5cf6, #a855f7);
+}
+
+.cc-glow-amber {
+  background-image: linear-gradient(90deg, #f59e0b, #f97316);
+}
+
+.cc-glow-rose {
+  background-image: linear-gradient(90deg, #f43f5e, #ef4444);
+}
+
+/* Superficie estándar de sección / tarjeta principal */
+.cc-surface-card {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition:
+    border-color var(--duration-fast) var(--ease-fintech),
+    box-shadow var(--duration-fast) var(--ease-fintech),
+    background-color var(--duration-fast) var(--ease-fintech);
+}
+
+/* Efecto visual de tarjetas apiladas (indica múltiples cuentas agrupadas) */
+.cc-card-stack {
+  position: relative;
+  margin-right: 4px;
+}
+
+.cc-card-stack::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  right: -5px;
+  width: 10px;
+  border-radius: 0 0.65rem 0.65rem 0;
+  background-color: var(--kpi-card-bg);
+  border: 1px solid var(--kpi-card-border);
+  border-left: 0;
+  opacity: 0.9;
+  pointer-events: none;
+  transition: transform var(--duration-fast) var(--ease-fintech);
+}
+
+.cc-card-stack:hover::before {
+  transform: translateX(2px);
+}
+
+.cc-nav-scroll-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 14px,
+    black calc(100% - 18px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 14px,
+    black calc(100% - 18px),
+    transparent 100%
+  );
 }
 
 /* Monto principal del hero — 40–48px */
 .amount-hero {
-  font-size: clamp(2.5rem, 2rem + 1.6vw, 3rem);
+  font-size: clamp(2.25rem, 1.9rem + 1.5vw, 2.85rem);
   line-height: 1.05;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--foreground);
 }
 
@@ -368,9 +1241,9 @@
 .amount-secondary {
   font-size: 1.5rem;
   line-height: 1.2;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--foreground);
 }
 
@@ -431,7 +1304,7 @@
 
 /* Tarjeta estándar — borde + sombra muy suave (priorizar borde) */
 .card-standard {
-  border-radius: 0.75rem;
+  border-radius: 1rem;
   border: 1px solid var(--border);
   background-color: var(--card);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -659,7 +1532,6 @@
 }
 
 @keyframes pulse-soft {
-
   0%,
   100% {
     opacity: 1;
@@ -671,7 +1543,6 @@
 }
 
 @keyframes pulse-subtle {
-
   0%,
   100% {
     opacity: 1;
@@ -686,7 +1557,6 @@
 
 /* Respetar preferencias de movimiento reducido */
 @media (prefers-reduced-motion: reduce) {
-
   *,
   *::before,
   *::after {
@@ -813,5 +1683,53 @@
   .receipt-document {
     border: 0 !important;
     box-shadow: none !important;
+  }
+
+  .receipt-print-copy {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .receipt-print-copy:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}
+
+/* Notificaciones Toast estilo D Bank (entrada suave + barra de progreso GPU) */
+@keyframes cc-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, -6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cc-toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.cc-toast-enter {
+  animation: cc-toast-in 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cc-toast-progress-bar {
+  transform-origin: left center;
+  animation-name: cc-toast-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-toast-enter {
+    animation: none;
   }
 }

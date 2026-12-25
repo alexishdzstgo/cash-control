@@ -6,8 +6,9 @@ import {
   closingResultLabels,
 } from "@/components/cash-closing/CashClosingResult";
 import { ModalShell } from "@/components/shared/ModalShell";
+import { IconBadge, SurfaceCard, SystemIcons } from "@/components/system";
 import { Badge } from "@/components/ui/badge";
-import { formatDateTime } from "@/lib/formatters";
+import { formatCurrency, formatDateTime } from "@/lib/formatters";
 import { formatShiftDuration } from "@/lib/shifts";
 import type { Shift } from "@/types/shift";
 
@@ -19,59 +20,77 @@ const closingResultVariants = {
 
 export function ShiftHistory({ shifts }: { shifts: Shift[] }) {
   const [selectedShift, setSelectedShift] = useState<Shift | null>(null);
+
   return (
-    <section className="rounded-xl border border-brand-border bg-white p-6">
-      <h3 className="text-lg font-semibold text-slate-900">
-        Historial de turnos
-      </h3>
+    <SurfaceCard
+      title="Historial de turnos"
+      subtitle="Jornadas anteriores cerradas y su resultado de corte"
+      icon={SystemIcons.history}
+      iconTone="neutral"
+      noPadding
+    >
       {shifts.length === 0 ? (
-        <div className="mt-4 rounded-lg border border-dashed border-slate-300 p-8 text-center">
-          <p className="text-sm text-slate-500">Aún no hay turnos cerrados.</p>
+        <div className="py-12 text-center">
+          <div className="mb-3 flex justify-center">
+            <IconBadge icon={SystemIcons.history} tone="neutral" size="lg" />
+          </div>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Aún no hay turnos cerrados.
+          </p>
         </div>
       ) : (
         <>
-          <div className="mt-4 hidden overflow-x-auto md:block">
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="border-b border-[var(--border)] bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:bg-slate-900/50 dark:text-slate-400">
+                <tr>
                   {[
                     "Turno",
                     "Responsable final",
                     "Inicio",
                     "Cierre",
                     "Duración",
-                    "Estado",
+                    "Comisiones",
                     "Resultado",
                     "Detalle",
                   ].map((label) => (
-                    <th key={label} className="pb-3 font-medium">
+                    <th key={label} className="px-4 py-3 first:pl-5 last:pr-5">
                       {label}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200">
+              <tbody className="divide-y divide-[var(--border)]">
                 {shifts.map((shift) => (
-                  <tr key={shift.id} className="text-slate-600">
-                    <td className="py-3 font-medium text-slate-900">
+                  <tr
+                    key={shift.id}
+                    className="text-slate-600 transition-colors hover:bg-slate-50/70 dark:text-slate-300 dark:hover:bg-slate-700/30"
+                  >
+                    <td className="px-4 py-3.5 pl-5 font-mono text-xs font-bold text-slate-900 dark:text-white">
                       {shift.folio}
                     </td>
-                    <td className="py-3">
+                    <td className="px-4 py-3.5 font-medium text-slate-800 dark:text-slate-200">
                       {shift.responsibleUserName || "Sin asignar"}
                     </td>
-                    <td className="py-3">{formatDateTime(shift.openedAt)}</td>
-                    <td className="py-3">
+                    <td className="px-4 py-3.5 text-xs">
+                      {formatDateTime(shift.openedAt)}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs">
                       {shift.closedAt ? formatDateTime(shift.closedAt) : "—"}
                     </td>
-                    <td className="py-3">
+                    <td className="px-4 py-3.5 text-xs tabular-nums">
                       {shift.closedAt
                         ? formatShiftDuration(shift.openedAt, shift.closedAt)
                         : "—"}
                     </td>
-                    <td className="py-3">
-                      <Badge variant="neutral">Cerrado</Badge>
+                    <td className="px-4 py-3.5 text-xs font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                      {formatCurrency(
+                        shift.closing?.commissions?.total ??
+                          shift.commissions?.total ??
+                          0,
+                      )}
                     </td>
-                    <td className="py-3">
+                    <td className="px-4 py-3.5">
                       {shift.closing ? (
                         <Badge
                           variant={closingResultVariants[shift.closing.status]}
@@ -79,14 +98,16 @@ export function ShiftHistory({ shifts }: { shifts: Shift[] }) {
                           {closingResultLabels[shift.closing.status]}
                         </Badge>
                       ) : (
-                        "Sin corte registrado"
+                        <span className="text-xs text-slate-400">
+                          Sin corte registrado
+                        </span>
                       )}
                     </td>
-                    <td className="py-3">
+                    <td className="px-4 py-3.5 pr-5">
                       {shift.closing && (
                         <button
                           type="button"
-                          className="btn-secondary"
+                          className="btn-secondary text-xs"
                           onClick={() => setSelectedShift(shift)}
                         >
                           Ver corte
@@ -98,14 +119,14 @@ export function ShiftHistory({ shifts }: { shifts: Shift[] }) {
               </tbody>
             </table>
           </div>
-          <div className="mt-4 space-y-3 md:hidden">
+
+          <div className="space-y-3 p-4 md:hidden">
             {shifts.map((shift) => (
-              <div
-                key={shift.id}
-                className="rounded-lg border border-slate-200 bg-slate-50/50 p-4"
-              >
+              <div key={shift.id} className="cc-panel-inset rounded-xl p-4">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="font-medium text-slate-900">{shift.folio}</p>
+                  <p className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                    {shift.folio}
+                  </p>
                   <Badge variant="neutral">Cerrado</Badge>
                 </div>
                 {shift.closing && (
@@ -117,22 +138,35 @@ export function ShiftHistory({ shifts }: { shifts: Shift[] }) {
                     </Badge>
                     <button
                       type="button"
-                      className="btn-secondary"
+                      className="btn-secondary text-xs"
                       onClick={() => setSelectedShift(shift)}
                     >
                       Ver corte
                     </button>
                   </div>
                 )}
-                <p className="mt-1 text-xs text-slate-500">
-                  Responsable: {shift.responsibleUserName || "Sin asignar"}
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  Responsable:{" "}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {shift.responsibleUserName || "Sin asignar"}
+                  </strong>
                 </p>
-                <p className="mt-3 text-xs text-slate-600">
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                   Inicio: {formatDateTime(shift.openedAt)}
                 </p>
-                <p className="mt-1 text-xs text-slate-600">
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Cierre:{" "}
                   {shift.closedAt ? formatDateTime(shift.closedAt) : "—"}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Comisiones del turno:{" "}
+                  <strong className="font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                    {formatCurrency(
+                      shift.closing?.commissions?.total ??
+                        shift.commissions?.total ??
+                        0,
+                    )}
+                  </strong>
                 </p>
               </div>
             ))}
@@ -149,6 +183,6 @@ export function ShiftHistory({ shifts }: { shifts: Shift[] }) {
           <CashClosingResult shift={selectedShift} showHistoryLink={false} />
         </ModalShell>
       )}
-    </section>
+    </SurfaceCard>
   );
 }

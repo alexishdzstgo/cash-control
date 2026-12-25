@@ -1,18 +1,29 @@
-import { RotateCcw, Search } from "lucide-react";
 import { SelectField } from "@/components/shared/SelectField";
-import type { OperationStatus, OperationType } from "@/types/operation";
+import { SurfaceCard } from "@/components/system";
+import { RotateCcw, Search } from "@/components/system/icons";
+import type { HistoryShiftFilter } from "@/hooks/useOperationsHistory";
+import type { HistoryTypeFilter, OperationStatus } from "@/types/operation";
+
+export type HistoryShiftOption = {
+  value: HistoryShiftFilter;
+  label: string;
+};
 
 type HistoryFiltersProps = {
   search: string;
   dateFrom: string;
   dateTo: string;
   statusFilter: "todos" | OperationStatus;
-  typeFilter: "todos" | OperationType;
+  typeFilter: HistoryTypeFilter;
+  shiftFilter: HistoryShiftFilter;
+  defaultShiftFilter: HistoryShiftFilter;
+  shiftOptions: HistoryShiftOption[];
   onSearchChange: (value: string) => void;
   onDateFromChange: (value: string) => void;
   onDateToChange: (value: string) => void;
   onStatusFilterChange: (value: "todos" | OperationStatus) => void;
-  onTypeFilterChange: (value: "todos" | OperationType) => void;
+  onTypeFilterChange: (value: HistoryTypeFilter) => void;
+  onShiftFilterChange: (value: HistoryShiftFilter) => void;
   onClearFilters: () => void;
 };
 
@@ -22,19 +33,25 @@ export function HistoryFilters({
   dateTo,
   statusFilter,
   typeFilter,
+  shiftFilter,
+  defaultShiftFilter,
+  shiftOptions,
   onSearchChange,
   onDateFromChange,
   onDateToChange,
   onStatusFilterChange,
   onTypeFilterChange,
+  onShiftFilterChange,
   onClearFilters,
 }: HistoryFiltersProps) {
+  const isShiftCustom = shiftFilter !== defaultShiftFilter;
   const hasActiveFilters =
     search !== "" ||
     dateFrom !== "" ||
     dateTo !== "" ||
     statusFilter !== "todos" ||
-    typeFilter !== "todos";
+    typeFilter !== "todos" ||
+    isShiftCustom;
 
   const activeFilterCount = [
     search !== "",
@@ -42,49 +59,59 @@ export function HistoryFilters({
     dateTo !== "",
     statusFilter !== "todos",
     typeFilter !== "todos",
+    isShiftCustom,
   ].filter(Boolean).length;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Buscar y filtrar operaciones
-          </h2>
-
-          <p className="mt-0.5 text-sm text-slate-500">
-            Encuentra operaciones por folio, cliente, tipo, estado o fecha.
-          </p>
-        </div>
-
-        {activeFilterCount > 0 && (
-          <span className="inline-flex w-fit items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600">
+    <SurfaceCard
+      title="Buscar y filtrar operaciones"
+      subtitle="Por defecto se muestra el turno actual; puedes cambiar de turno o filtrar depósitos, retiros, otros y fondos del negocio."
+      icon={Search}
+      iconTone="blue"
+      action={
+        activeFilterCount > 0 ? (
+          <span className="cc-status-neutral inline-flex w-fit items-center rounded-full px-3 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
             {activeFilterCount}{" "}
             {activeFilterCount === 1 ? "filtro activo" : "filtros activos"}
           </span>
-        )}
-      </div>
-
+        ) : undefined
+      }
+    >
       <div className="space-y-5">
-        <div>
-          <label htmlFor="history-search" className={labelClass}>
-            Buscar operación
-          </label>
+        <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
+          <div>
+            <label htmlFor="history-search" className={labelClass}>
+              Buscar operación
+            </label>
 
-          <div className="relative">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-            />
+            <div className="relative">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              />
 
-            <input
-              id="history-search"
-              type="search"
-              autoComplete="off"
-              value={search}
-              onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Buscar por folio, remitente o destinatario"
-              className="field-input history-search-input min-h-11 rounded-xl py-2.5 font-sans"
+              <input
+                id="history-search"
+                type="search"
+                autoComplete="off"
+                value={search}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder="Buscar por folio, referencia bancaria, concepto, cuenta, remitente o destinatario"
+                className="field-input history-search-input min-h-11 rounded-xl py-2.5 font-sans"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="operation-shift" className={labelClass}>
+              Turno
+            </label>
+
+            <SelectField
+              id="operation-shift"
+              value={shiftFilter}
+              onChange={onShiftFilterChange}
+              options={shiftOptions}
             />
           </div>
         </div>
@@ -112,6 +139,42 @@ export function HistoryFilters({
                   value: "retiro",
                   label: "Retiros",
                 },
+                {
+                  value: "otros",
+                  label: "Otros (todos)",
+                },
+                {
+                  value: "otro_cobro_tienda",
+                  label: "Otros · Cobro tienda (Banco + / Caja -)",
+                },
+                {
+                  value: "otro_pago_tienda",
+                  label: "Otros · Pago tienda (Banco - / Caja +)",
+                },
+                {
+                  value: "otro_ingreso",
+                  label: "Otros · Ingresos directos",
+                },
+                {
+                  value: "otro_egreso",
+                  label: "Otros · Egresos directos",
+                },
+                {
+                  value: "fondos",
+                  label: "Fondos del negocio (todos)",
+                },
+                {
+                  value: "fondo_ingreso",
+                  label: "Fondos · Ingresos / Capital",
+                },
+                {
+                  value: "fondo_egreso",
+                  label: "Fondos · Egresos / Gastos",
+                },
+                {
+                  value: "fondo_transferencia",
+                  label: "Fondos · Transferencias",
+                },
               ]}
             />
           </div>
@@ -131,12 +194,20 @@ export function HistoryFilters({
                   label: "Todos los estados",
                 },
                 {
+                  value: "completado",
+                  label: "Completados",
+                },
+                {
                   value: "pendiente",
                   label: "Pendientes",
                 },
                 {
                   value: "entregado",
                   label: "Entregados",
+                },
+                {
+                  value: "cancelado",
+                  label: "Cancelados / Revertidos",
                 },
               ]}
             />
@@ -178,7 +249,7 @@ export function HistoryFilters({
               onClick={onClearFilters}
               disabled={!hasActiveFilters}
               aria-label="Limpiar todos los filtros"
-              className="inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-70 xl:w-auto"
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white xl:w-auto"
             >
               <RotateCcw aria-hidden="true" className="h-4 w-4" />
               Limpiar
@@ -186,7 +257,7 @@ export function HistoryFilters({
           </div>
         </div>
       </div>
-    </section>
+    </SurfaceCard>
   );
 }
 

@@ -1,13 +1,5 @@
 "use client";
 
-import {
-  Activity,
-  ArrowDownToLine,
-  ArrowRight,
-  ArrowUpFromLine,
-  Pencil,
-  WalletCards,
-} from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AdministrativeMovementDetailsModal } from "@/components/business-funds/AdministrativeMovementDetailsModal";
@@ -15,48 +7,60 @@ import { useBusinessFunds } from "@/components/business-funds/BusinessFundsConte
 import { OperationDetailsModal } from "@/components/history/OperationDetailsModal";
 import { OperationStatusBadge } from "@/components/history/OperationStatusBadge";
 import { OperationTypeBadge } from "@/components/history/OperationTypeBadge";
+import {
+  IconBadge,
+  SurfaceCard,
+  SystemIcons,
+  type SystemTone,
+} from "@/components/system";
+import { Activity, ArrowRight, Repeat } from "@/components/system/icons";
 import { centsToPesos } from "@/lib/administrativeMovements";
+import type { OtherMovementItem } from "@/lib/api-v2/types";
 import { formatCurrency, formatDateTime } from "@/lib/formatters";
+import { getOtherMovementBadgeLabel } from "@/lib/otherMovements";
 import type { AdministrativeMovement } from "@/types/administrativeMovement";
 import type { Operation } from "@/types/operation";
 
 const MAX_RECENT_ACTIVITY = 5;
 
-const operationTypeConfig = {
+const operationTypeConfig: Record<
+  "deposito" | "retiro",
+  { icon: typeof SystemIcons.deposit; tone: SystemTone }
+> = {
   deposito: {
-    icon: ArrowDownToLine,
-    accent: "bg-[#2563EB]",
-    iconBg: "bg-[#EFF6FF]",
-    iconText: "text-[#1D4ED8]",
+    icon: SystemIcons.deposit,
+    tone: "blue",
   },
   retiro: {
-    icon: ArrowUpFromLine,
-    accent: "bg-slate-500",
-    iconBg: "bg-slate-100",
-    iconText: "text-slate-600",
+    icon: SystemIcons.withdrawal,
+    tone: "mint",
   },
-} as const;
+};
 
 type OperationType = keyof typeof operationTypeConfig;
 
-const fundMovementConfig = {
+const fundMovementConfig: Record<
+  "income" | "withdrawal",
+  {
+    icon: typeof SystemIcons.fundsTransfer;
+    tone: SystemTone;
+    label: string;
+    amountPrefix: string;
+  }
+> = {
   income: {
-    icon: WalletCards,
-    accent: "bg-[#2563EB]",
-    iconBg: "bg-[#EFF6FF]",
-    iconText: "text-[#1D4ED8]",
+    icon: SystemIcons.fundsTransfer,
+    tone: "violet",
     label: "Fondo agregado",
     amountPrefix: "+",
   },
   withdrawal: {
-    icon: WalletCards,
-    accent: "bg-slate-500",
-    iconBg: "bg-slate-100",
-    iconText: "text-slate-600",
+    icon: SystemIcons.fundsTransfer,
+    tone: "amber",
     label: "Fondo retirado",
     amountPrefix: "-",
   },
-} as const;
+};
 
 type RecentActivityItem =
   | {
@@ -70,6 +74,12 @@ type RecentActivityItem =
       source: "fund";
       timestamp: string;
       movement: AdministrativeMovement;
+    }
+  | {
+      id: string;
+      source: "other";
+      timestamp: string;
+      other: OtherMovementItem;
     };
 
 export function ActivityFeed() {
@@ -78,7 +88,7 @@ export function ActivityFeed() {
   );
   const [selectedMovement, setSelectedMovement] =
     useState<AdministrativeMovement | null>(null);
-  const { operations, movements } = useBusinessFunds();
+  const { operations, movements, otherMovements } = useBusinessFunds();
 
   const recentActivity = useMemo(() => {
     const operationItems: RecentActivityItem[] = operations.map(
@@ -95,38 +105,42 @@ export function ActivityFeed() {
       timestamp: movement.createdAt,
       movement,
     }));
+    const otherItems: RecentActivityItem[] = otherMovements
+      .filter((other) => other.status !== "reversed")
+      .map((other) => ({
+        id: `other-${other.id}`,
+        source: "other",
+        timestamp: other.createdAt,
+        other,
+      }));
 
-    return [...operationItems, ...movementItems]
+    return [...operationItems, ...movementItems, ...otherItems]
       .sort(
         (firstItem, secondItem) =>
           new Date(secondItem.timestamp).getTime() -
           new Date(firstItem.timestamp).getTime(),
       )
       .slice(0, MAX_RECENT_ACTIVITY);
-  }, [operations, movements]);
+  }, [operations, movements, otherMovements]);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-col gap-4 border-b border-slate-100 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-950">
-            Actividad reciente
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Últimos movimientos registrados en el negocio.
-          </p>
-        </div>
-
+    <SurfaceCard
+      title="Actividad reciente"
+      subtitle="Últimos movimientos registrados en el negocio"
+      icon={Activity}
+      iconTone="blue"
+      noPadding
+      action={
         <Link
           href="/history"
-          className="inline-flex items-center gap-2 text-sm font-semibold text-[#2563EB] transition-colors hover:text-[#1D4ED8] focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-sky-400 dark:hover:text-sky-300"
         >
           Ver historial de operaciones
-          <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
-      </div>
-
-      <div className="divide-y divide-slate-100">
+      }
+    >
+      <div className="divide-y divide-[var(--border)]">
         {recentActivity.map((item) =>
           item.source === "operation" ? (
             <OperationActivityRow
@@ -134,24 +148,26 @@ export function ActivityFeed() {
               operation={item.operation}
               onView={() => setSelectedOperation(item.operation)}
             />
-          ) : (
+          ) : item.source === "fund" ? (
             <FundActivityRow
               key={item.id}
               movement={item.movement}
               onView={() => setSelectedMovement(item.movement)}
             />
+          ) : (
+            <OtherActivityRow key={item.id} other={item.other} />
           ),
         )}
 
         {recentActivity.length === 0 && (
           <div className="px-6 py-12 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-              <Activity className="h-6 w-6" aria-hidden="true" />
+            <div className="mb-3 flex justify-center">
+              <IconBadge icon={Activity} tone="neutral" size="lg" />
             </div>
-            <p className="font-medium text-slate-700">
+            <p className="font-semibold text-slate-800 dark:text-slate-200">
               No hay actividad reciente
             </p>
-            <p className="mt-1 text-sm text-slate-500">
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               Los movimientos registrados aparecerán en esta sección.
             </p>
           </div>
@@ -166,7 +182,7 @@ export function ActivityFeed() {
         movement={selectedMovement}
         onClose={() => setSelectedMovement(null)}
       />
-    </section>
+    </SurfaceCard>
   );
 }
 
@@ -178,54 +194,42 @@ function OperationActivityRow({
   onView: () => void;
 }) {
   const typeConfig = operationTypeConfig[operation.type as OperationType];
-  const TypeIcon = typeConfig.icon;
   const resourceName =
     operation.type === "deposito"
       ? operation.bankTo
       : (operation.bankFrom ?? "Banco");
 
   return (
-    <article className="group relative overflow-hidden px-6 py-5 transition-colors duration-200 hover:bg-slate-50/70">
-      <div
-        className={`absolute left-0 top-1/2 h-10 w-1 -translate-y-1/2 rounded-r-full ${typeConfig.accent}`}
-      />
+    <article className="group px-5 py-4 transition-colors duration-150 hover:bg-slate-50/70 dark:hover:bg-slate-700/30 sm:px-6">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <IconBadge icon={typeConfig.icon} tone={typeConfig.tone} size="md" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <OperationTypeBadge type={operation.type} />
+              <OperationStatusBadge status={operation.status} />
 
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              className={`inline-flex items-center justify-center rounded-lg p-1.5 ${typeConfig.iconBg} ${typeConfig.iconText}`}
-            >
-              <TypeIcon className="h-4 w-4" aria-hidden="true" />
+              {operation.isEdited && (
+                <span className="cc-status-crit cc-status-crit-text inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold">
+                  <SystemIcons.edit className="h-3 w-3" aria-hidden="true" />
+                  Editado
+                </span>
+              )}
             </div>
 
-            <OperationTypeBadge type={operation.type} />
-            <OperationStatusBadge status={operation.status} />
+            <p className="mt-2 text-lg font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {formatCurrency(operation.amount)}
+            </p>
 
-            {operation.isEdited && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700">
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                Editado
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <span>{resourceName}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                Folio {operation.bankFolio}
               </span>
-            )}
-          </div>
-
-          <p className="mt-3 text-lg font-bold tracking-tight text-slate-950 tabular-nums">
-            {formatCurrency(operation.amount)}
-          </p>
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
-            <span>{resourceName}</span>
-            <span className="text-slate-300" aria-hidden="true">
-              ·
-            </span>
-            <span className="font-mono tabular-nums">
-              Folio {operation.bankFolio}
-            </span>
-            <span className="text-slate-300" aria-hidden="true">
-              ·
-            </span>
-            <span>{formatDateTime(operation.createdAt)}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDateTime(operation.createdAt)}</span>
+            </div>
           </div>
         </div>
 
@@ -243,56 +247,84 @@ function FundActivityRow({
   onView: () => void;
 }) {
   const typeConfig = fundMovementConfig[movement.movementType];
-  const TypeIcon = typeConfig.icon;
   const amount = `${typeConfig.amountPrefix}${formatCurrency(
     centsToPesos(movement.amountCents),
   )}`;
 
   return (
-    <article className="group relative overflow-hidden px-6 py-5 transition-colors duration-200 hover:bg-slate-50/70">
-      <div
-        className={`absolute left-0 top-1/2 h-10 w-1 -translate-y-1/2 rounded-r-full ${typeConfig.accent}`}
-      />
-
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              className={`inline-flex items-center justify-center rounded-lg p-1.5 ${typeConfig.iconBg} ${typeConfig.iconText}`}
-            >
-              <TypeIcon className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <span className="inline-flex rounded-full bg-[#EFF6FF] px-2.5 py-1 text-xs font-semibold text-[#2563EB]">
+    <article className="group px-5 py-4 transition-colors duration-150 hover:bg-slate-50/70 dark:hover:bg-slate-700/30 sm:px-6">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <IconBadge icon={typeConfig.icon} tone={typeConfig.tone} size="md" />
+          <div className="min-w-0 flex-1">
+            <span className="inline-flex rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
               {typeConfig.label}
             </span>
-          </div>
 
-          <p className="mt-3 text-lg font-bold tracking-tight text-slate-950 tabular-nums">
-            {amount}
-          </p>
+            <p className="mt-2 text-lg font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {amount}
+            </p>
 
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
-            <span>{movement.resourceName}</span>
-            {movement.explanation && (
-              <>
-                <span className="text-slate-300" aria-hidden="true">
-                  ·
-                </span>
-                <span>{movement.explanation}</span>
-              </>
-            )}
-            <span className="text-slate-300" aria-hidden="true">
-              ·
-            </span>
-            <span>Registró {movement.createdByUserName}</span>
-            <span className="text-slate-300" aria-hidden="true">
-              ·
-            </span>
-            <span>{formatDateTime(movement.createdAt)}</span>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <span>{movement.resourceName}</span>
+              {movement.explanation && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{movement.explanation}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>Registró {movement.createdByUserName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDateTime(movement.createdAt)}</span>
+            </div>
           </div>
         </div>
 
         <ActivityDetailButton onClick={onView} />
+      </div>
+    </article>
+  );
+}
+
+function OtherActivityRow({ other }: { other: OtherMovementItem }) {
+  const badgeLabel = getOtherMovementBadgeLabel(other.direction);
+  return (
+    <article className="group px-5 py-4 transition-colors duration-150 hover:bg-slate-50/70 dark:hover:bg-slate-700/30 sm:px-6">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <IconBadge icon={Repeat} tone="amber" size="md" />
+          <div className="min-w-0 flex-1">
+            <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+              {badgeLabel}
+            </span>
+
+            <p className="mt-2 text-lg font-extrabold tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {formatCurrency(other.amountPesos)}
+            </p>
+
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <span>{other.resourceName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{other.reason}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{other.folio}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDateTime(other.createdAt)}</span>
+            </div>
+          </div>
+        </div>
+
+        <Link
+          href="/other-movements"
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-sky-400 dark:hover:text-sky-300"
+        >
+          Ver en Otros
+          <ArrowRight
+            className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+            aria-hidden="true"
+          />
+        </Link>
       </div>
     </article>
   );
@@ -303,11 +335,11 @@ function ActivityDetailButton({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex shrink-0 items-center justify-center gap-2 px-3 py-2 text-sm font-semibold text-[#2563EB] transition-colors hover:text-[#1D4ED8] focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+      className="inline-flex shrink-0 items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-sky-400 dark:hover:text-sky-300 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       Ver detalle
       <ArrowRight
-        className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
+        className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
         aria-hidden="true"
       />
     </button>

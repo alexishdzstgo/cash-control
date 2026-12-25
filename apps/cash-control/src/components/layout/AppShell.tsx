@@ -17,9 +17,12 @@ export function AppShell({ children }: AppShellProps) {
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Header />
 
-        <main className="min-h-0 flex-1 overflow-y-auto p-6">{children}</main>
-
-        <Footer />
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex min-h-full flex-col">
+            <div className="flex-1 p-6">{children}</div>
+            <Footer />
+          </div>
+        </main>
       </div>
     </div>
   );

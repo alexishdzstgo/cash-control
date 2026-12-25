@@ -1,9 +1,9 @@
 "use client";
 
-import { Check } from "lucide-react";
 import { useMockSession } from "@/components/session/MockSessionContext";
 import { ModalSection } from "@/components/shared/ModalShell";
 import { UserAvatar } from "@/components/shared/UserAvatar";
+import { Check } from "@/components/system/icons";
 import type { RegisteredUser } from "./types";
 
 interface UserSelectionStepProps {
@@ -40,8 +40,8 @@ export function UserSelectionStep({
       </ModalSection>
 
       {inactiveUsers.length === 0 ? (
-        <p className="py-8 text-center text-sm text-slate-600">
-          Todos los usuarios registrados ya estan participando activamente.
+        <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          Todos los usuarios registrados ya están participando activamente.
         </p>
       ) : (
         <ul className="space-y-2" aria-label="Usuarios disponibles">
@@ -52,10 +52,10 @@ export function UserSelectionStep({
                 <button
                   type="button"
                   onClick={() => onSelect(user.userId)}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition ${
+                  className={`flex w-full cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-left transition ${
                     isSelected
-                      ? "border-[#2563EB] bg-[#EFF6FF] ring-2 ring-blue-100"
-                      : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                      ? "border-blue-500 bg-blue-50/80 ring-2 ring-blue-500/20 dark:border-blue-500 dark:bg-blue-500/15"
+                      : "cc-panel-inset hover:border-slate-300 dark:hover:border-slate-600"
                   }`}
                 >
                   <UserAvatar
@@ -63,12 +63,12 @@ export function UserSelectionStep({
                     avatar={getUserAvatar(user.userId)}
                   />
                   <div className="flex-1">
-                    <p className="font-semibold text-slate-900">
+                    <p className="font-semibold text-slate-900 dark:text-white">
                       {user.userName}
                     </p>
                   </div>
                   {isSelected && (
-                    <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2563EB] text-white">
+                    <div className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-white">
                       <Check className="h-3.5 w-3.5" />
                     </div>
                   )}
@@ -79,7 +79,7 @@ export function UserSelectionStep({
         </ul>
       )}
 
-      <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-5">
+      <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-700">
         <button type="button" className="btn-secondary" onClick={onBack}>
           Cancelar
         </button>

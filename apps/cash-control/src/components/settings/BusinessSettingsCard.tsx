@@ -1,4 +1,5 @@
-import { ImageIcon, Pencil } from "lucide-react";
+import { IconBadge } from "@/components/system";
+import { Building2, ImageIcon, Pencil } from "@/components/system/icons";
 import type { BusinessSettings } from "@/types/settings";
 import { SettingsCard, SettingsRow } from "./SettingsCard";
 
@@ -15,6 +16,8 @@ export function BusinessSettingsCard({
     <SettingsCard
       title="Negocio"
       description="Identidad básica que se mostrará en pantallas administrativas."
+      icon={Building2}
+      iconTone="blue"
       action={
         <button type="button" className="btn-secondary" onClick={onEdit}>
           <Pencil className="h-4 w-4" />
@@ -22,15 +25,13 @@ export function BusinessSettingsCard({
         </button>
       }
     >
-      <div className="mb-4 flex items-center gap-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-4">
-        <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-white text-slate-400">
-          <ImageIcon className="h-6 w-6" />
-        </div>
+      <div className="cc-panel-inset mb-4 flex items-center gap-3 rounded-xl border-dashed p-4">
+        <IconBadge icon={ImageIcon} tone="neutral" size="lg" />
         <div>
-          <p className="text-sm font-semibold text-slate-900">
+          <p className="text-sm font-semibold text-slate-900 dark:text-white">
             {settings.logoPlaceholder}
           </p>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             Preparado para carga de logo futura.
           </p>
         </div>

@@ -94,15 +94,17 @@ export function AddParticipantModal({
             onClick={() => setSelectedUserId(user.userId)}
             className={`w-full rounded-lg border p-4 text-left transition ${
               selectedUserId === user.userId
-                ? "border-[#2563EB] bg-[#EFF6FF]"
-                : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                ? "border-[#2563EB] bg-[#EFF6FF] dark:border-blue-500 dark:bg-blue-500/15"
+                : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900/70 dark:hover:border-slate-600 dark:hover:bg-slate-800/80"
             }`}
           >
             <div className="flex items-center gap-3">
               <UserAvatar name={user.name} avatar={user.avatar} size="sm" />
               <div>
-                <p className="font-medium text-slate-900">{user.name}</p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="font-medium text-slate-900 dark:text-slate-100">
+                  {user.name}
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   {systemRoleLabels[user.systemRole]}
                 </p>
               </div>

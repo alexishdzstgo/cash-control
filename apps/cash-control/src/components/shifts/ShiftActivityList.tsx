@@ -24,7 +24,7 @@ export function ShiftActivityList({
   activities: ShiftActivity[];
 }) {
   return (
-    <div className="mt-4 space-y-4">
+    <div className="space-y-4">
       {activities.map((activity, index) => {
         const occurredAt = new Date(activity.occurredAt);
         const time = occurredAt.toLocaleTimeString("es-MX", {
@@ -36,21 +36,21 @@ export function ShiftActivityList({
 
         return (
           <div key={activity.id} className="flex gap-3">
-            <div className="flex flex-col items-center">
+            <div className="flex flex-col items-center pt-1">
               <div className={`h-2.5 w-2.5 rounded-full ${dotColor}`} />
               {!isLast && (
-                <div className="mt-1 h-full w-px flex-1 bg-slate-200" />
+                <div className="mt-1 h-full w-px flex-1 bg-[var(--border)]" />
               )}
             </div>
 
-            <div className="flex-1 pb-4">
-              <p className="text-xs font-medium text-slate-500">
+            <div className="flex-1 pb-3">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 {occurredAt.toLocaleDateString("es-MX")} · {time}
               </p>
-              <p className="mt-1 text-sm text-slate-700">
+              <p className="mt-0.5 text-sm font-medium text-slate-800 dark:text-slate-100">
                 {activity.description}
               </p>
-              <p className="mt-1 break-words text-xs text-slate-500">
+              <p className="mt-0.5 break-words text-xs text-slate-500 dark:text-slate-400">
                 {[activity.performedBy, activity.reference, activity.detail]
                   .filter(Boolean)
                   .join(" · ")}

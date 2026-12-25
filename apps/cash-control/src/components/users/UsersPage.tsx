@@ -1,1329 +1,858 @@
 "use client";
 
-import {
-  Eye,
-  Pencil,
-  Plus,
-  RotateCcw,
-  ShieldCheck,
-  User,
-  UserCheck,
-  UserCog,
-  UserMinus,
-  UserX,
-  Users,
-} from "lucide-react";
-import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMockSession } from "@/components/session/MockSessionContext";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { ModalShell } from "@/components/shared/ModalShell";
 import { useNotification } from "@/components/shared/NotificationProvider";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { UserAvatar } from "@/components/shared/UserAvatar";
+import { IconBadge, KpiStatCard, SurfaceCard } from "@/components/system";
 import {
-  focusFirstInvalidField,
-  getValidationFieldProps,
-} from "@/lib/formValidationFocus";
-import {
-  filterUsers,
-  getUserActivityEvents,
-  getUserParticipation,
-  getUserRoleLabel,
-  getUserStats,
-  getUserStatusLabel,
-  getUserSummary,
-  wouldRemoveLastActiveOwner,
-} from "@/lib/users";
-import type { UserAccount, UserFilter } from "@/types/user";
+  AlertTriangle,
+  Crown,
+  KeyRound,
+  Mail,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  UserCheck,
+  UserMinus,
+  Users,
+} from "@/components/system/icons";
+import { Badge } from "@/components/ui/badge";
+import { v2Client } from "@/lib/api-v2/client";
+import type { BusinessMemberItem, OwnerSessionInfo } from "@/lib/api-v2/types";
+import { formatDateTime } from "@/lib/formatters";
 
-type FormMode = "create" | "edit";
-type DetailTab = "info" | "access" | "activity" | "stats";
-type ConfirmState =
-  | { type: "suspend"; user: UserAccount }
-  | { type: "reactivate"; user: UserAccount }
-  | null;
+type MemberFilter = "all" | "admins" | "cashiers" | "active" | "suspended";
 
-type UserFormState = {
-  firstName: string;
-  lastName: string;
-  username: string;
-  systemRole: UserAccount["systemRole"];
-  status: UserAccount["status"];
+type MemberFormState = {
+  fullName: string;
+  role: "manager" | "cashier";
   pin: string;
   internalNotes: string;
+  enableWebAccess: boolean;
+  webEmail: string;
+  webPassword: string;
 };
 
-type UserFormErrors = Partial<
-  Record<"firstName" | "lastName" | "username", string>
->;
-
-const emptyForm: UserFormState = {
-  firstName: "",
-  lastName: "",
-  username: "",
-  systemRole: "employee",
-  status: "active",
+const EMPTY_FORM: MemberFormState = {
+  fullName: "",
+  role: "cashier",
   pin: "",
   internalNotes: "",
+  enableWebAccess: false,
+  webEmail: "",
+  webPassword: "",
 };
 
-const userFormFieldOrder = ["firstName", "lastName", "username"] as const;
-
-const filters: Array<{ value: UserFilter; label: string }> = [
-  { value: "all", label: "Todos" },
-  { value: "owners", label: "Dueños" },
-  { value: "employees", label: "Empleados" },
-  { value: "active", label: "Activos" },
-  { value: "suspended", label: "Suspendidos" },
-];
+function getRoleLabel(role: BusinessMemberItem["role"]): string {
+  if (role === "owner") return "Dueño titular";
+  if (role === "manager") return "Co-Dueño / Administrador";
+  return "Cajero";
+}
 
 export function UsersPage() {
-  const { getUserAvatar, participants, authenticatedUser } = useMockSession();
+  const { getUserAvatar, participants, refreshSessionData } = useMockSession();
   const { showSuccess, showError } = useNotification();
-  const { operations } = useBusinessFunds();
-  const [users, setUsers] = useState<UserAccount[]>([]);
-  const [isLoadingUsers, setIsLoadingUsers] = useState(true);
-  const [usersError, setUsersError] = useState<string | null>(null);
+
+  const [members, setMembers] = useState<BusinessMemberItem[]>([]);
+  const [ownerWebSession, setOwnerWebSession] =
+    useState<OwnerSessionInfo | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<UserFilter>("all");
+  const [filter, setFilter] = useState<MemberFilter>("all");
 
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
-
-  const [detailTab, setDetailTab] = useState<DetailTab>("info");
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [formMode, setFormMode] = useState<FormMode>("create");
-  const [formStep, setFormStep] = useState<1 | 2>(1);
-  const [editingUserId, setEditingUserId] = useState<string | null>(null);
-  const [form, setForm] = useState<UserFormState>(emptyForm);
-  const [formErrors, setFormErrors] = useState<UserFormErrors>({});
-  const [confirmState, setConfirmState] = useState<ConfirmState>(null);
-  const [domainMessage, setDomainMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadUsers() {
-      try {
-        setIsLoadingUsers(true);
-        setUsersError(null);
-
-        const response = await fetch("/api/users");
-
-        if (!response.ok) {
-          throw new Error("No se pudieron cargar los usuarios.");
-        }
-
-        const data: { ok: boolean; users?: UserAccount[]; error?: string } =
-          await response.json();
-
-        if (!data.ok || !data.users) {
-          throw new Error(data.error ?? "Respuesta inválida del servidor.");
-        }
-
-        if (!cancelled) {
-          setUsers(data.users);
-          setSelectedUserId(data.users[0]?.id ?? null);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setUsersError(
-            error instanceof Error
-              ? error.message
-              : "No se pudieron cargar los usuarios.",
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingUsers(false);
-        }
-      }
-    }
-
-    void loadUsers();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const summary = useMemo(() => getUserSummary(users), [users]);
-  const filteredUsers = useMemo(
-    () => filterUsers(users, search, filter),
-    [users, search, filter],
+  const [editingMember, setEditingMember] = useState<BusinessMemberItem | null>(
+    null,
   );
-  const selectedUser =
-    users.find((user) => user.id === selectedUserId) ??
-    filteredUsers[0] ??
-    null;
+  const [form, setForm] = useState<MemberFormState>(EMPTY_FORM);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function openCreateForm() {
-    setDomainMessage(null);
-    setFormMode("create");
-    setFormStep(1);
-    setEditingUserId(null);
-    setForm({ ...emptyForm, pin: "" });
-    setFormErrors({});
-    setIsFormOpen(true);
-  }
+  const [confirmToggle, setConfirmToggle] = useState<{
+    member: BusinessMemberItem;
+    nextStatus: "active" | "suspended";
+  } | null>(null);
 
-  function openEditForm(user: UserAccount) {
-    setDomainMessage(null);
-    setFormMode("edit");
-    setFormStep(1);
-    setEditingUserId(user.id);
-    setFormErrors({});
-    setForm({
-      firstName: user.firstName,
-      lastName: user.lastName,
-      username: user.username,
-      systemRole: user.systemRole,
-      status: user.status,
-      pin: "", // Reset PIN field when editing
-      internalNotes: user.internalNotes,
-    });
-    setIsFormOpen(true);
-  }
-
-
-  async function submitForm() {
-    const errors = getUserFormErrors(form);
-
-    if (Object.keys(errors).length > 0) {
-      setFormErrors(errors);
-      setDomainMessage(null);
-
-      if (errors.firstName || errors.lastName) {
-        setFormStep(1);
-      }
-
-      focusFirstInvalidField({
-        errors,
-        fieldOrder: userFormFieldOrder,
-      });
-
-      return;
-    }
-
-    setFormErrors({});
-
-    // CREAR USUARIO REAL EN SUPABASE
-    if (formMode === "create") {
-      if (!/^\d{4}$/.test(form.pin)) {
-        setDomainMessage("El PIN debe contener exactamente 4 dígitos.");
-        return;
-      }
-
-      try {
-        setDomainMessage(null);
-
-        const response = await fetch("/api/users", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            firstName: form.firstName.trim(),
-            lastName: form.lastName.trim(),
-            username: form.username.trim().toLowerCase(),
-            systemRole: form.systemRole,
-            status: form.status,
-            pin: form.pin,
-            internalNotes: form.internalNotes.trim(),
-          }),
-        });
-
-        const result = await response.json();
-
-        if (!response.ok || !result.ok) {
-          throw new Error(
-            result.error ?? "No se pudo crear el usuario.",
-          );
-        }
-
-        const usersResponse = await fetch("/api/users");
-        const usersResult = await usersResponse.json();
-
-        if (!usersResponse.ok || !usersResult.ok) {
-          throw new Error(
-            "El usuario se registró, pero no se pudo actualizar la lista.",
-          );
-        }
-
-        setUsers(usersResult.users);
-        setSelectedUserId(result.memberId);
-        setIsFormOpen(false);
-        setFormErrors({});
-        setDomainMessage(null);
-        return;
-      } catch (error) {
-        setDomainMessage(
-          error instanceof Error
-            ? error.message
-            : "No se pudo crear el usuario.",
-        );
-        return;
-      }
-    }
-
-    // EDITAR USUARIO
-    if (formMode === "edit" && editingUserId) {
-      try {
-        setDomainMessage(null);
-
-        const response = await fetch("/api/users/update", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            memberId: editingUserId,
-            firstName: form.firstName.trim(),
-            lastName: form.lastName.trim(),
-            username: form.username.trim(),
-            systemRole: form.systemRole,
-            status: form.status,
-            internalNotes: form.internalNotes.trim(),
-          }),
-        });
-
-        const result = await response.json();
-
-        if (!response.ok || !result.ok) {
-          throw new Error(result.error ?? "No se pudo actualizar el usuario.");
-        }
-
-        // Refetch de la lista real desde el backend
-        const usersResponse = await fetch("/api/users");
-        const usersResult = await usersResponse.json();
-
-        if (!usersResponse.ok || !usersResult.ok) {
-          throw new Error(
-            "El usuario se actualizó, pero no se pudo recuperar la lista actualizada.",
-          );
-        }
-
-        setUsers(usersResult.users);
-        setSelectedUserId(editingUserId);
-        setIsFormOpen(false);
-        setFormErrors({});
-        setDomainMessage(null);
-        return;
-      } catch (error) {
-        setDomainMessage(
-          error instanceof Error
-            ? error.message
-            : "Ocurrió un error de red al contactar con el servidor.",
-        );
-        return;
-      }
-    }
-
-    setIsFormOpen(false);
-    setDomainMessage(null);
-    setFormErrors({});
-  }
-
-  function continueUserForm() {
-    const errors = getUserFormErrors(form);
-    const stepErrors: UserFormErrors = {
-      ...(errors.firstName ? { firstName: errors.firstName } : {}),
-      ...(errors.lastName ? { lastName: errors.lastName } : {}),
-    };
-
-    if (Object.keys(stepErrors).length > 0) {
-      setFormErrors(stepErrors);
-      focusFirstInvalidField({
-        errors: stepErrors,
-        fieldOrder: userFormFieldOrder,
-      });
-      return;
-    }
-
-    setFormErrors({});
-
-    setFormStep(2);
-  }
-
-  function requestStatusChange(user: UserAccount) {
-    setDomainMessage(null);
-    if (user.status === "active") {
-      if (authenticatedUser?.systemRole !== "owner") {
-        showError("Solo los dueños pueden suspender usuarios.");
-        return;
-      }
-
-      if (user.id === authenticatedUser?.userId) {
-        showError("No puedes suspender tu propia cuenta.");
-        return;
-      }
-
-      const activeParticipation = participants.find(
-        (p) => p.userId === user.id && p.status === "active"
-      );
-      if (activeParticipation) {
-        showError("No se puede suspender a un usuario con participación activa.");
-        return;
-      }
-
-      if (
-        wouldRemoveLastActiveOwner(users, user.id, {
-          status: "suspended",
-        })
-      ) {
-        showError(
-          "Debe existir al menos un dueño activo en el sistema.",
-        );
-        return;
-      }
-      setConfirmState({ type: "suspend", user });
-      return;
-    }
-
-    if (authenticatedUser?.systemRole !== "owner") {
-      showError("Solo los dueños pueden reactivar usuarios.");
-      return;
-    }
-    setConfirmState({ type: "reactivate", user });
-  }
-
-  async function confirmAction() {
-    if (!confirmState) return;
-
-    const nextStatus = confirmState.type === "suspend" ? "suspended" : "active";
-    const userToUpdate = confirmState.user;
-
+  const loadMembers = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
     try {
-      setDomainMessage(null);
+      const [membersRes, sessionRes] = await Promise.all([
+        v2Client.getBusinessMembers({ includeInactive: true }),
+        v2Client.getOwnerSession(),
+      ]);
 
-      const response = await fetch("/api/users/update", {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          memberId: userToUpdate.id,
-          firstName: userToUpdate.firstName,
-          lastName: userToUpdate.lastName,
-          username: userToUpdate.username,
-          systemRole: userToUpdate.systemRole,
-          status: nextStatus,
-          internalNotes: userToUpdate.internalNotes,
-        }),
-      });
-
-      const result = await response.json();
-
-      if (!response.ok || !result.ok) {
-        throw new Error(
-          result.error ?? "No se pudo actualizar el estado del usuario.",
+      if (!membersRes.ok) {
+        setLoadError(
+          membersRes.message || "No se pudieron cargar los usuarios.",
         );
+        return;
       }
 
-      setUsers((current) =>
-        current.map((user) =>
-          user.id === userToUpdate.id
-            ? { ...user, status: nextStatus }
-            : user,
-        ),
-      );
-      showSuccess(`Usuario ${nextStatus === "active" ? "reactivado" : "suspendido"} correctamente.`);
-    } catch (error) {
-      showError(
-        error instanceof Error
-          ? error.message
-          : "Ocurrió un error al contactar con el servidor.",
+      setMembers(membersRes.data);
+      if (sessionRes.ok && sessionRes.data) {
+        setOwnerWebSession(sessionRes.data);
+      }
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "Error de conexión al cargar usuarios.",
       );
     } finally {
-      setConfirmState(null);
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMembers();
+  }, [loadMembers]);
+
+  const callerIsTitularOwner =
+    !ownerWebSession?.memberRole || ownerWebSession.memberRole === "owner";
+
+  const stats = useMemo(() => {
+    const total = members.length;
+    const admins = members.filter(
+      (m) => m.role === "owner" || m.role === "manager",
+    ).length;
+    const cashiers = members.filter((m) => m.role === "cashier").length;
+    const active = members.filter((m) => m.status === "active").length;
+    const suspended = total - active;
+    return { total, admins, cashiers, active, suspended };
+  }, [members]);
+
+  const filteredMembers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return members.filter((m) => {
+      if (filter === "admins" && m.role === "cashier") return false;
+      if (filter === "cashiers" && m.role !== "cashier") return false;
+      if (filter === "active" && m.status !== "active") return false;
+      if (filter === "suspended" && m.status === "active") return false;
+      if (q) {
+        const hay =
+          `${m.fullName} ${m.email ?? ""} ${m.internalNotes ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [members, search, filter]);
+
+  function openCreateModal() {
+    setEditingMember(null);
+    setForm(EMPTY_FORM);
+    setFormError(null);
+    setIsFormOpen(true);
+  }
+
+  function openEditModal(member: BusinessMemberItem) {
+    setEditingMember(member);
+    setForm({
+      fullName: member.fullName,
+      role: member.role === "cashier" ? "cashier" : "manager",
+      pin: "",
+      internalNotes: member.internalNotes ?? "",
+      enableWebAccess: Boolean(member.email && member.role === "manager"),
+      webEmail: member.email ?? "",
+      webPassword: "",
+    });
+    setFormError(null);
+    setIsFormOpen(true);
+  }
+
+  async function handleSaveForm() {
+    setFormError(null);
+    const cleanName = form.fullName.trim();
+    const cleanPin = form.pin.trim();
+    const cleanEmail = form.webEmail.trim();
+    const isEditingOwner = editingMember?.role === "owner";
+
+    if (!cleanName) {
+      setFormError("El nombre completo es obligatorio.");
+      return;
+    }
+
+    if (!editingMember && !/^\d{4}$/.test(cleanPin)) {
+      setFormError("El PIN debe tener exactamente 4 dígitos numéricos.");
+      return;
+    }
+
+    if (editingMember && cleanPin && !/^\d{4}$/.test(cleanPin)) {
+      setFormError("El nuevo PIN debe tener exactamente 4 dígitos numéricos.");
+      return;
+    }
+
+    if (!isEditingOwner && form.role === "manager" && form.enableWebAccess) {
+      if (!cleanEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+        setFormError(
+          "Ingresa un correo electrónico válido para el acceso web.",
+        );
+        return;
+      }
+      const alreadyHadWeb = Boolean(editingMember?.email);
+      if (!alreadyHadWeb && form.webPassword.length < 6) {
+        setFormError(
+          "Define una contraseña inicial de al menos 6 caracteres para el acceso web.",
+        );
+        return;
+      }
+      if (form.webPassword && form.webPassword.length < 6) {
+        setFormError("La nueva contraseña debe tener al menos 6 caracteres.");
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
+    try {
+      if (!editingMember) {
+        const res = await v2Client.createBusinessMember({
+          fullName: cleanName,
+          role: form.role,
+          pin: cleanPin,
+          internalNotes: form.internalNotes.trim() || undefined,
+          webEmail:
+            form.role === "manager" && form.enableWebAccess
+              ? cleanEmail
+              : undefined,
+          webPassword:
+            form.role === "manager" && form.enableWebAccess
+              ? form.webPassword
+              : undefined,
+        });
+
+        if (!res.ok) {
+          setFormError(res.message || "No se pudo registrar el usuario.");
+          return;
+        }
+        showSuccess(`Usuario "${cleanName}" registrado correctamente.`);
+      } else {
+        const res = await v2Client.updateBusinessMember(editingMember.id, {
+          fullName: cleanName,
+          role: isEditingOwner ? undefined : form.role,
+          pin: cleanPin || undefined,
+          internalNotes: form.internalNotes.trim(),
+          webEmail:
+            !isEditingOwner && form.role === "manager" && form.enableWebAccess
+              ? cleanEmail
+              : undefined,
+          webPassword:
+            !isEditingOwner &&
+            form.role === "manager" &&
+            form.enableWebAccess &&
+            form.webPassword
+              ? form.webPassword
+              : undefined,
+          removeWebAccess:
+            !isEditingOwner &&
+            Boolean(editingMember.email) &&
+            (form.role === "cashier" || !form.enableWebAccess),
+        });
+
+        if (!res.ok) {
+          setFormError(res.message || "No se pudo actualizar el usuario.");
+          return;
+        }
+        showSuccess(`Usuario "${cleanName}" actualizado correctamente.`);
+      }
+
+      setIsFormOpen(false);
+      await Promise.all([loadMembers(), refreshSessionData()]);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : "Error de conexión con el servidor.",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleConfirmStatusToggle() {
+    if (!confirmToggle) return;
+    const { member, nextStatus } = confirmToggle;
+    try {
+      const res = await v2Client.updateBusinessMember(member.id, {
+        status: nextStatus,
+      });
+      if (!res.ok) {
+        showError(res.message || "No se pudo cambiar el estado del usuario.");
+        return;
+      }
+      showSuccess(
+        nextStatus === "active"
+          ? `Usuario "${member.fullName}" reactivado.`
+          : `Usuario "${member.fullName}" suspendido.`,
+      );
+      await Promise.all([loadMembers(), refreshSessionData()]);
+    } catch (err) {
+      showError(
+        err instanceof Error
+          ? err.message
+          : "Error al actualizar estado del usuario.",
+      );
+    } finally {
+      setConfirmToggle(null);
     }
   }
 
   return (
-    <div>
+    <div className="space-y-6">
       <PageHeader
-        title="Administración de usuarios"
-        description="Administra las cuentas con acceso al sistema."
+        title="Usuarios"
+        description="Administra el personal de tu sucursal, Co-Dueños con acceso a reportes y los PIN de 4 dígitos para operar en mostrador."
         action={
           <button
             type="button"
-            className="btn-primary"
-            onClick={openCreateForm}
+            onClick={openCreateModal}
+            className="btn-primary shadow-sm"
           >
             <Plus className="h-4 w-4" />
-            Crear usuario
+            <span>Agregar usuario</span>
           </button>
         }
       />
 
-      <div className="space-y-6">
-        {isLoadingUsers && (
-          <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500 shadow-sm">
-            Cargando usuarios...
-          </div>
-        )}
+      {/* TARJETAS RESUMEN */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiStatCard
+          label="Total registrados"
+          value={String(stats.total)}
+          meta="Personal de la sucursal"
+          icon={Users}
+          tone="blue"
+        />
+        <KpiStatCard
+          label="Dueño y Co-Dueños"
+          value={String(stats.admins)}
+          meta="Acceso administrativo"
+          icon={Crown}
+          tone="violet"
+        />
+        <KpiStatCard
+          label="Cajeros"
+          value={String(stats.cashiers)}
+          meta="Operación con PIN"
+          icon={ShieldCheck}
+          tone="mint"
+        />
+        <KpiStatCard
+          label="Activos / Suspendidos"
+          value={`${stats.active} / ${stats.suspended}`}
+          meta={
+            stats.suspended > 0
+              ? `${stats.suspended} suspendido(s)`
+              : "Todos activos"
+          }
+          metaTone={stats.suspended > 0 ? "amber" : "mint"}
+          icon={UserCheck}
+          tone="amber"
+        />
+      </div>
 
-        {usersError && (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700 shadow-sm">
-            {usersError}
-          </div>
-        )}
-        <UserSummaryCards summary={summary} />
-
-        {domainMessage && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
-            {domainMessage}
-          </div>
-        )}
-
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Buscar por nombre o usuario"
-              className="field-input lg:max-w-sm"
-            />
-            <div className="flex flex-wrap gap-2">
-              {filters.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() => setFilter(item.value)}
-                  className={`rounded-lg border px-3 py-2 text-sm font-semibold transition ${filter === item.value
-                    ? "border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]"
-                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                    }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
-          <UsersList
-            users={filteredUsers}
-            selectedUserId={selectedUser?.id ?? null}
-            getUserAvatar={getUserAvatar}
-            onSelect={(user) => {
-              setSelectedUserId(user.id);
-              setDetailTab("info");
-            }}
-            onEdit={openEditForm}
-            onStatusChange={requestStatusChange}
+      {/* FILTROS Y BÚSQUEDA */}
+      <div className="cc-surface-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative w-full lg:max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por nombre, correo o notas..."
+            className="field-input w-full pl-9 text-sm"
           />
+        </div>
 
-          <UserDetails
-            user={selectedUser}
-            tab={detailTab}
-            onTabChange={setDetailTab}
-            participants={participants}
-            getUserAvatar={getUserAvatar}
-            onEdit={openEditForm}
-            onStatusChange={requestStatusChange}
-            operations={operations}
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { value: "all", label: `Todos (${stats.total})` },
+              { value: "admins", label: `Dueño / Co-Dueños (${stats.admins})` },
+              { value: "cashiers", label: `Cajeros (${stats.cashiers})` },
+              { value: "active", label: `Activos (${stats.active})` },
+              { value: "suspended", label: `Suspendidos (${stats.suspended})` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              onClick={() => setFilter(item.value)}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                filter === item.value
+                  ? "border-blue-600 bg-blue-600 text-white"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700/70"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      <UserFormPanel
-        isOpen={isFormOpen}
-        mode={formMode}
-        step={formStep}
-        form={form}
-        errors={formErrors}
-        message={domainMessage}
-        onStepChange={(step) => {
-          setFormErrors({});
-          setFormStep(step);
-        }}
-        onChange={(updates) =>
-          setForm((current) => {
-            setFormErrors({});
-            return { ...current, ...updates };
-          })
-        }
-        onClose={() => {
-          setIsFormOpen(false);
-          setDomainMessage(null);
-        }}
-        onSubmit={submitForm}
-        onContinue={continueUserForm}
-      />
+      {/* ERROR / CARGA / LISTADO */}
+      {loadError && (
+        <div
+          role="alert"
+          className="cc-panel-inset flex items-center gap-3 rounded-2xl border-rose-200 p-4 text-sm font-semibold text-rose-800 dark:border-rose-500/40 dark:text-rose-300"
+        >
+          <IconBadge icon={AlertTriangle} tone="rose" size="xs" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
-      <ConfirmDialog
-        isOpen={confirmState !== null}
-        title={getConfirmTitle(confirmState)}
-        description={getConfirmDescription(confirmState)}
-        confirmLabel={getConfirmLabel(confirmState)}
-        cancelLabel="Cancelar"
-        onConfirm={confirmAction}
-        onCancel={() => setConfirmState(null)}
-      />
-    </div>
-  );
-}
+      {isLoading ? (
+        <div className="cc-surface-card py-14 text-center text-sm text-slate-500 dark:text-slate-400">
+          Cargando usuarios de la sucursal...
+        </div>
+      ) : filteredMembers.length === 0 ? (
+        <div className="cc-surface-card border-dashed py-14 text-center text-sm text-slate-500 dark:text-slate-400">
+          No se encontraron usuarios con los filtros actuales.
+        </div>
+      ) : (
+        <SurfaceCard
+          title="Personal registrado"
+          subtitle={`${filteredMembers.length} ${filteredMembers.length === 1 ? "usuario" : "usuarios"}`}
+          icon={Users}
+          iconTone="blue"
+          noPadding
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-100 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-slate-700/70 dark:bg-slate-900/60 dark:text-slate-400">
+                <tr>
+                  <th className="px-4 py-3">Usuario</th>
+                  <th className="px-4 py-3">Rol</th>
+                  <th className="px-4 py-3">Acceso</th>
+                  <th className="px-4 py-3">Estado</th>
+                  <th className="px-4 py-3 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70">
+                {filteredMembers.map((member) => {
+                  const isActive = member.status === "active";
+                  const isTitular = member.role === "owner";
+                  const isCoOwner = member.role === "manager";
+                  const activePart = participants.find(
+                    (p) => p.userId === member.id && p.status === "active",
+                  );
+                  const canEdit = !isTitular || callerIsTitularOwner;
 
-function UserSummaryCards({
-  summary,
-}: {
-  summary: ReturnType<typeof getUserSummary>;
-}) {
-  const cards = [
-    { label: "Activos", value: summary.active, icon: UserCheck },
-    { label: "Registrados", value: summary.total, icon: Users },
-    { label: "Dueños", value: summary.owners, icon: UserCog },
-    { label: "Empleados", value: summary.employees, icon: User },
-    { label: "Suspendidos", value: summary.suspended, icon: UserX },
-  ];
+                  return (
+                    <tr
+                      key={member.id}
+                      className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/60"
+                    >
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <UserAvatar
+                            name={member.fullName}
+                            avatar={getUserAvatar(member.id)}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 dark:text-white">
+                              {member.fullName}
+                            </p>
+                            {member.internalNotes ? (
+                              <p className="truncate text-xs text-slate-500 dark:text-slate-400 max-w-xs">
+                                {member.internalNotes}
+                              </p>
+                            ) : member.createdAt ? (
+                              <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                                Alta: {formatDateTime(member.createdAt)}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                      </td>
 
-  return (
-    <section className="grid gap-4 sm:grid-cols-3 xl:grid-cols-5">
-      {cards.map((card) => {
-        const Icon = card.icon;
-        return (
-          <div
-            key={card.label}
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition-transform hover:-translate-y-1 hover:shadow-md"
-          >
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-600">{card.label}</p>
-              <div className="rounded-xl bg-blue-50 p-2.5 text-blue-600 shadow-sm">
-                <Icon className="h-5 w-5" strokeWidth={2.5} />
-              </div>
-            </div>
-            <p className="mt-4 text-3xl font-bold text-slate-950">{card.value}</p>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant={
+                              isTitular
+                                ? "success"
+                                : isCoOwner
+                                  ? "info"
+                                  : "neutral"
+                            }
+                          >
+                            {isTitular && <Crown className="h-3 w-3" />}
+                            {getRoleLabel(member.role)}
+                          </Badge>
+                          {activePart && (
+                            <span className="cc-status-ok cc-status-ok-text rounded-full px-2 py-0.5 text-[10px] font-bold">
+                              {activePart.participationType === "responsible"
+                                ? "Responsable en turno"
+                                : "En turno"}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300">
+                        <div className="space-y-0.5">
+                          <div className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
+                            <KeyRound className="h-3 w-3 text-slate-400 dark:text-slate-500" />
+                            <span>
+                              {member.hasPin
+                                ? "PIN 4 dígitos activo"
+                                : "Sin PIN"}
+                            </span>
+                          </div>
+                          {member.email && (
+                            <div className="flex items-center gap-1 text-[11px] text-blue-700 dark:text-sky-400 font-medium">
+                              <Mail className="h-3 w-3" />
+                              <span>{member.email}</span>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {isActive ? (
+                          <Badge variant="success">Activo</Badge>
+                        ) : (
+                          <Badge variant="alert">Suspendido</Badge>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(member)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200 transition dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              <span>Editar</span>
+                            </button>
+                          )}
+
+                          {!isTitular && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmToggle({
+                                  member,
+                                  nextStatus: isActive ? "suspended" : "active",
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                                isActive
+                                  ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+                                  : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                              }`}
+                            >
+                              {isActive ? (
+                                <>
+                                  <UserMinus className="h-3.5 w-3.5" />
+                                  <span>Suspender</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserCheck className="h-3.5 w-3.5" />
+                                  <span>Reactivar</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        );
-      })}
-    </section>
-  );
-}
+        </SurfaceCard>
+      )}
 
-function UsersList({
-  users,
-  selectedUserId,
-  getUserAvatar,
-  onSelect,
-  onEdit,
-  onStatusChange,
-}: {
-  users: UserAccount[];
-  selectedUserId: string | null;
-  getUserAvatar: ReturnType<typeof useMockSession>["getUserAvatar"];
-  onSelect: (user: UserAccount) => void;
-  onEdit: (user: UserAccount) => void;
-  onStatusChange: (user: UserAccount) => void;
-}) {
-  if (users.length === 0) {
-    return (
-      <section className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
-        No hay usuarios que coincidan con la búsqueda.
-      </section>
-    );
-  }
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="hidden overflow-x-auto lg:block">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-100 bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>
-              <th className="px-4 py-3">Avatar</th>
-              <th className="px-4 py-3">Nombre</th>
-              <th className="px-4 py-3">Usuario</th>
-              <th className="px-4 py-3">Rol</th>
-              <th className="px-4 py-3">Estado</th>
-              <th className="px-4 py-3">Último acceso</th>
-              <th className="px-4 py-3 text-right">Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {users.map((user) => (
-              <tr
-                key={user.id}
-                onClick={() => onSelect(user)}
-                className={`transition-colors cursor-pointer ${selectedUserId === user.id ? "bg-blue-50/50" : "bg-white hover:bg-slate-50"
-                  }`}
+      {/* MODAL DE ALTA / EDICIÓN */}
+      {isFormOpen && (
+        <ModalShell
+          title={
+            editingMember
+              ? `Editar usuario: ${editingMember.fullName}`
+              : "Agregar nuevo usuario"
+          }
+          description={
+            editingMember?.role === "owner"
+              ? "Para cambiar tu correo o contraseña de acceso web, usa la sección Mi perfil."
+              : "Los empleados entran a la estación eligiendo su nombre y su PIN de 4 dígitos."
+          }
+          onClose={() => {
+            if (!isSubmitting) setIsFormOpen(false);
+          }}
+          maxWidth="md"
+          footer={
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={isSubmitting}
+                onClick={() => setIsFormOpen(false)}
               >
-                <td className="px-4 py-4">
-                  <UserAvatar
-                    name={user.displayName}
-                    avatar={getUserAvatar(user.id)}
-                  />
-                </td>
-                <td className="px-4 py-4 font-semibold text-slate-900">
-                  {user.displayName}
-                </td>
-                <td className="px-4 py-4 font-mono text-xs text-slate-600">
-                  {user.username}
-                </td>
-                <td className="px-4 py-4">
-                  <RoleBadge role={user.systemRole} />
-                </td>
-                <td className="px-4 py-4">
-                  <StatusBadge status={user.status} />
-                </td>
-                <td className="px-4 py-4 text-slate-600">
-                  {formatMexicanLastLogin((user as any).lastLogin)}
-                </td>
-                <td className="px-4 py-4">
-                  <ActionButtons
-                    user={user}
-                    onEdit={() => onEdit(user)}
-                    onStatusChange={() => onStatusChange(user)}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={isSubmitting}
+                onClick={() => void handleSaveForm()}
+              >
+                {isSubmitting
+                  ? "Guardando..."
+                  : editingMember
+                    ? "Guardar cambios"
+                    : "Registrar usuario"}
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            {formError && (
+              <div
+                role="alert"
+                className="cc-panel-inset flex items-start gap-2.5 rounded-xl border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-800 dark:border-rose-500/40 dark:text-rose-300"
+              >
+                <IconBadge icon={AlertTriangle} tone="rose" size="xs" />
+                <span>{formError}</span>
+              </div>
+            )}
 
-      <div className="divide-y divide-slate-100 lg:hidden">
-        {users.map((user) => (
-          <div
-            key={user.id}
-            className={`p-4 transition-colors cursor-pointer ${selectedUserId === user.id ? "bg-blue-50/50" : "bg-white hover:bg-slate-50"
-              }`}
-            onClick={() => onSelect(user)}
-          >
-            <div className="flex items-start gap-3">
-              <UserAvatar
-                name={user.displayName}
-                avatar={getUserAvatar(user.id)}
+            <div>
+              <label
+                htmlFor="member-full-name"
+                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                Nombre completo
+              </label>
+              <input
+                id="member-full-name"
+                type="text"
+                value={form.fullName}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, fullName: e.target.value }))
+                }
+                disabled={isSubmitting}
+                placeholder="Ej. María Dolores, Cajero Turno Tarde..."
+                className="field-input w-full"
+                maxLength={80}
               />
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold text-slate-950">
-                  {user.displayName}
+            </div>
+
+            {editingMember?.role !== "owner" && (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Rol y permisos
                 </p>
-                <p className="font-mono text-xs text-slate-500">
-                  {user.username}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <RoleBadge role={user.systemRole} />
-                  <StatusBadge status={user.status} />
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((f) => ({
+                        ...f,
+                        role: "cashier",
+                        enableWebAccess: false,
+                      }))
+                    }
+                    className={`rounded-xl border p-3 text-left transition ${
+                      form.role === "cashier"
+                        ? "border-blue-500 bg-blue-50/70 ring-2 ring-blue-500/20 dark:border-blue-500 dark:bg-blue-500/15"
+                        : "cc-panel-inset hover:border-slate-300 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      Cajero
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Solo PIN de 4 dígitos. Opera ventanilla, turnos y corte.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, role: "manager" }))}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      form.role === "manager"
+                        ? "border-blue-500 bg-blue-50/70 ring-2 ring-blue-500/20 dark:border-blue-500 dark:bg-blue-500/15"
+                        : "cc-panel-inset hover:border-slate-300 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      Co-Dueño / Admin
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Acceso total a reportes, ganancias, bancos y usuarios.
+                    </p>
+                  </button>
                 </div>
               </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="member-pin"
+                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                {editingMember
+                  ? "Nuevo PIN de 4 dígitos (opcional)"
+                  : "PIN de 4 dígitos (obligatorio)"}
+              </label>
+              <input
+                id="member-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={form.pin}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    pin: e.target.value.replace(/\D/g, "").slice(0, 4),
+                  }))
+                }
+                disabled={isSubmitting}
+                placeholder={
+                  editingMember
+                    ? "Déjalo vacío para conservar el PIN actual"
+                    : "Ej. 1234"
+                }
+                className="field-input w-full font-mono"
+              />
             </div>
-            <div className="mt-3">
-              <ActionButtons
-                user={user}
-                onEdit={() => onEdit(user)}
-                onStatusChange={() => onStatusChange(user)}
+
+            {/* Acceso web propio opcional para Co-Dueño / Administrador */}
+            {editingMember?.role !== "owner" && form.role === "manager" && (
+              <div className="cc-panel-inset space-y-3 rounded-xl border-indigo-200 p-3.5 dark:border-violet-500/35">
+                <label className="flex cursor-pointer items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={form.enableWebAccess}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        enableWebAccess: e.target.checked,
+                      }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  <div className="text-xs">
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      Habilitar inicio de sesión web con correo y contraseña
+                    </p>
+                    <p className="text-slate-500 dark:text-slate-400">
+                      Permite que este Co-Dueño inicie sesión desde su celular o
+                      casa para consultar reportes y administrar el negocio.
+                    </p>
+                  </div>
+                </label>
+
+                {form.enableWebAccess && (
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <label
+                        htmlFor="member-web-email"
+                        className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        Correo electrónico
+                      </label>
+                      <input
+                        id="member-web-email"
+                        type="email"
+                        value={form.webEmail}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, webEmail: e.target.value }))
+                        }
+                        disabled={isSubmitting}
+                        placeholder="co-dueno@negocio.com"
+                        className="field-input w-full text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="member-web-password"
+                        className="mb-1 block text-xs font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        {editingMember?.email
+                          ? "Nueva contraseña (opcional, mín. 6 caracteres)"
+                          : "Contraseña inicial (mín. 6 caracteres)"}
+                      </label>
+                      <input
+                        id="member-web-password"
+                        type="password"
+                        value={form.webPassword}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            webPassword: e.target.value,
+                          }))
+                        }
+                        disabled={isSubmitting}
+                        placeholder={
+                          editingMember?.email
+                            ? "Déjalo vacío para conservar la actual"
+                            : "••••••••"
+                        }
+                        className="field-input w-full text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="member-notes"
+                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                Notas internas (opcional)
+              </label>
+              <textarea
+                id="member-notes"
+                rows={2}
+                value={form.internalNotes}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, internalNotes: e.target.value }))
+                }
+                disabled={isSubmitting}
+                placeholder="Ej. Turno vespertino, contacto de emergencia..."
+                className="field-input w-full text-sm"
               />
             </div>
           </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function UserDetails({
-  user,
-  tab,
-  onTabChange,
-  participants,
-  getUserAvatar,
-  onEdit,
-  onStatusChange,
-  operations,
-}: {
-  user: UserAccount | null;
-  tab: DetailTab;
-  onTabChange: (tab: DetailTab) => void;
-  participants: ReturnType<typeof useMockSession>["participants"];
-  getUserAvatar: ReturnType<typeof useMockSession>["getUserAvatar"];
-  onEdit: (user: UserAccount) => void;
-  onStatusChange: (user: UserAccount) => void;
-  operations: ReturnType<typeof useBusinessFunds>["operations"];
-}) {
-  if (!user) {
-    return (
-      <aside className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500 shadow-sm">
-        Selecciona un usuario para ver su ficha.
-      </aside>
-    );
-  }
-
-  const participation = getUserParticipation(user, participants);
-  const activities = getUserActivityEvents(user, operations);
-  const stats = getUserStats(user, operations, participants);
-
-  return (
-    <aside className="rounded-xl border border-slate-200 bg-white shadow-sm xl:sticky xl:top-6 xl:self-start">
-      <div className="border-b border-slate-100 p-5">
-        <div className="flex items-start gap-4">
-          <UserAvatar
-            name={user.displayName}
-            avatar={getUserAvatar(user.id)}
-            size="lg"
-          />
-          <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-bold text-slate-950">
-              {user.displayName}
-            </h2>
-            <p className="font-mono text-xs text-slate-500">{user.username}</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <RoleBadge role={user.systemRole} />
-              <StatusBadge status={user.status} />
-            </div>
-          </div>
-        </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => onEdit(user)}
-          >
-            <Pencil className="h-4 w-4" />
-            Editar
-          </button>
-          <button
-            type="button"
-            className={
-              user.status === "active"
-                ? "inline-flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50"
-                : "btn-secondary"
-            }
-            onClick={() => onStatusChange(user)}
-          >
-            {user.status === "active" ? (
-              <UserX className="h-4 w-4" />
-            ) : (
-              <RotateCcw className="h-4 w-4" />
-            )}
-            {user.status === "active" ? "Suspender" : "Reactivar"}
-          </button>
-        </div>
-      </div>
-
-      <div className="flex overflow-x-auto border-b border-slate-100 px-4">
-        {[
-          { value: "info", label: "Información" },
-          { value: "access", label: "Accesos" },
-          { value: "activity", label: "Actividad" },
-          { value: "stats", label: "Estadísticas" },
-        ].map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            onClick={() => onTabChange(item.value as DetailTab)}
-            className={`border-b-2 px-3 py-3 text-sm font-semibold transition ${tab === item.value
-              ? "border-[#2563EB] text-[#2563EB]"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-              }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="p-5">
-        {tab === "info" && (
-          <div className="space-y-4">
-            <InfoRow label="Nombre" value={user.displayName} />
-            <InfoRow label="Usuario" value={user.username} />
-            <InfoRow label="Rol" value={getUserRoleLabel(user.systemRole)} />
-            <InfoRow label="Estado" value={getUserStatusLabel(user.status)} />
-            <InfoRow label="Fecha de alta" value={formatDate(user.createdAt)} />
-            <InfoRow
-              label="Participando actualmente"
-              value={participation ? "Sí" : "No"}
-            />
-            <InfoRow
-              label="Observaciones internas"
-              value={user.internalNotes || "Sin observaciones"}
-            />
-          </div>
-        )}
-
-        {tab === "access" && (
-          <div className="space-y-4">
-            <InfoRow label="Contraseña" value="••••••••" />
-            <InfoRow label="Último cambio" value="Pendiente" />
-            <InfoRow
-              label="Último acceso"
-              value={formatMexicanLastLogin((user as any).lastLogin)}
-            />
-            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-500">
-              Preparado para PIN, 2FA, sesiones, recuperación de contraseña e
-              historial de acceso cuando se conecte Supabase Auth.
-            </div>
-          </div>
-        )}
-
-        {tab === "activity" && (
-          <div className="space-y-4">
-            {activities.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">
-                Pendiente de historial real.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {activities.map((activity) => (
-                  <div
-                    key={activity.id}
-                    className="rounded-lg border border-slate-200 p-3"
-                  >
-                    <p className="text-sm font-semibold text-slate-900">
-                      {activity.label}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {activity.occurredAt}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-            <Link
-              href={`/audit?user=${encodeURIComponent(user.displayName)}`}
-              className="btn-secondary"
-            >
-              Ver auditoría
-            </Link>
-          </div>
-        )}
-
-        {tab === "stats" && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <StatBox label="Depósitos" value={stats.deposits} />
-            <StatBox label="Retiros" value={stats.withdrawals} />
-            <StatBox label="Correcciones" value={stats.corrections} />
-            <StatBox
-              label="Turnos como responsable"
-              value={stats.responsibleShifts}
-            />
-            <StatBox label="Turnos como apoyo" value={stats.supportShifts} />
-          </div>
-        )}
-      </div>
-    </aside>
-  );
-}
-
-function UserFormPanel({
-  isOpen,
-  mode,
-  step,
-  form,
-  errors,
-  message,
-  onStepChange,
-  onChange,
-  onClose,
-  onSubmit,
-  onContinue,
-}: {
-  isOpen: boolean;
-  mode: FormMode;
-  step: 1 | 2;
-  form: UserFormState;
-  errors: UserFormErrors;
-  message: string | null;
-  onStepChange: (step: 1 | 2) => void;
-  onChange: (updates: Partial<UserFormState>) => void;
-  onClose: () => void;
-  onSubmit: () => void;
-  onContinue: () => void;
-}) {
-  if (!isOpen) return null;
-
-  return (
-    <ModalShell
-      title={mode === "create" ? "Crear usuario" : "Editar usuario"}
-      description={
-        mode === "create"
-          ? "Registra una cuenta para operar Cash Control."
-          : "Actualiza la informacion de la cuenta."
-      }
-      onClose={onClose}
-      maxWidth="lg"
-      zIndex="high"
-      footer={
-        <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
-          <button type="button" className="btn-secondary" onClick={onClose}>
-            Cancelar
-          </button>
-          {step === 1 ? (
-            <button type="button" className="btn-primary" onClick={onContinue}>
-              Continuar
-            </button>
-          ) : (
-            <button type="button" className="btn-primary" onClick={onSubmit}>
-              {mode === "create" ? "Crear usuario" : "Guardar cambios"}
-            </button>
-          )}
-        </div>
-      }
-    >
-      <div className="mb-5 grid grid-cols-2 gap-2">
-        <StepButton active={step === 1} onClick={() => onStepChange(1)}>
-          1. Informacion personal
-        </StepButton>
-        <StepButton active={step === 2} onClick={() => onStepChange(2)}>
-          2. Cuenta
-        </StepButton>
-      </div>
-
-      {message && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
-          {message}
-        </div>
+        </ModalShell>
       )}
 
-      {step === 1 ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          <TextField
-            id="user-first-name"
-            label="Nombre"
-            value={form.firstName}
-            onChange={(firstName) => onChange({ firstName })}
-            error={errors.firstName}
-            validationField="firstName"
-          />
-          <TextField
-            id="user-last-name"
-            label="Apellidos"
-            value={form.lastName}
-            onChange={(lastName) => onChange({ lastName })}
-            error={errors.lastName}
-            validationField="lastName"
-          />
-          <SelectField
-            label="Rol"
-            value={form.systemRole}
-            onChange={(value) =>
-              onChange({ systemRole: value as UserAccount["systemRole"] })
-            }
-            options={[
-              { value: "owner", label: "Dueno" },
-              { value: "employee", label: "Empleado" },
-            ]}
-          />
-        </div>
-      ) : (
-        <div className="grid gap-4">
-          <TextField
-            id="user-username"
-            label="Usuario"
-            value={form.username}
-            onChange={(username) => onChange({ username })}
-            error={errors.username}
-            validationField="username"
-          />
-          <TextField
-            id="user-pin"
-            label="PIN de acceso (4 dígitos)"
-            value={form.pin}
-            onChange={(pin) => onChange({ pin })}
-            disabled={mode === "edit"}
-          />
-
-          {mode === "create" && (
-            <p className="text-xs text-slate-500">
-              El usuario utilizará este PIN para ingresar a Cash Control.
-            </p>
-          )}
-          <SelectField
-            label="Estado"
-            value={form.status}
-            onChange={(value) =>
-              onChange({ status: value as UserAccount["status"] })
-            }
-            options={[
-              { value: "active", label: "Activo" },
-              { value: "suspended", label: "Suspendido" },
-            ]}
-          />
-          <label className="block">
-            <span className="cc-form-label mb-2 block text-sm font-semibold">
-              Observaciones internas
-            </span>
-            <textarea
-              value={form.internalNotes}
-              onChange={(event) =>
-                onChange({ internalNotes: event.target.value })
-              }
-              rows={4}
-              className="field-input resize-none"
-            />
-          </label>
-        </div>
-      )}
-    </ModalShell>
-  );
-}
-function ActionButtons({
-  user,
-  onEdit,
-  onStatusChange,
-}: {
-  user: UserAccount;
-  onEdit: () => void;
-  onStatusChange: () => void;
-}) {
-  return (
-    <div className="flex flex-wrap justify-end gap-2">
-      <IconButton label="Editar" onClick={onEdit}>
-        <Pencil className="h-4 w-4" />
-      </IconButton>
-      <IconButton
-        label={user.status === "active" ? "Suspender" : "Reactivar"}
-        onClick={onStatusChange}
-        danger={user.status === "active"}
-      >
-        {user.status === "active" ? (
-          <UserMinus className="h-4 w-4" />
-        ) : (
-          <RotateCcw className="h-4 w-4" />
-        )}
-      </IconButton>
-    </div>
-  );
-}
-
-function formatMexicanLastLogin(lastLoginValue: unknown): string {
-  if (!lastLoginValue || lastLoginValue === "never") return "Nunca";
-
-  const date = new Date(lastLoginValue as string);
-  if (isNaN(date.getTime())) return "Nunca";
-
-  return date.toLocaleString("es-MX", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
-}
-
-function RoleBadge({ role }: { role: UserAccount["systemRole"] }) {
-  const isOwner = role === "owner";
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${isOwner ? "bg-[#EFF6FF] text-[#2563EB]" : "bg-slate-100 text-slate-700"
-        }`}
-    >
-      {isOwner && <ShieldCheck className="h-3.5 w-3.5" />}
-      {getUserRoleLabel(role)}
-    </span>
-  );
-}
-
-function StatusBadge({ status }: { status: UserAccount["status"] }) {
-  return (
-    <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${status === "active"
-        ? "bg-emerald-50 text-emerald-700"
-        : "bg-slate-100 text-slate-600"
-        }`}
-    >
-      {getUserStatusLabel(status)}
-    </span>
-  );
-}
-
-function IconButton({
-  label,
-  onClick,
-  children,
-  danger = false,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-  danger?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      onClick={onClick}
-      className={`rounded-lg border p-2 transition ${danger
-        ? "border-red-200 text-red-600 hover:bg-red-50"
-        : "border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900"
-        }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function InfoRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-      <p className="text-xs font-semibold uppercase text-slate-500">{label}</p>
-      <p className="mt-1 break-words text-sm font-medium text-slate-900">
-        {value}
-      </p>
-    </div>
-  );
-}
-
-function StatBox({ label, value }: { label: string; value: number | null }) {
-  return (
-    <div className="rounded-lg border border-slate-200 p-3">
-      <p className="text-xs font-semibold uppercase text-slate-500">{label}</p>
-      {value === null ? (
-        <p className="mt-2 text-sm text-slate-500">
-          Pendiente de datos históricos.
-        </p>
-      ) : (
-        <p className="mt-2 text-2xl font-bold text-slate-950">{value}</p>
-      )}
-    </div>
-  );
-}
-
-function TextField({
-  id,
-  label,
-  value,
-  onChange,
-  disabled = false,
-  error,
-  validationField,
-}: {
-  id?: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  error?: string;
-  validationField?: keyof UserFormErrors;
-}) {
-  const inputId = id ?? `user-field-${label}`;
-  const errorId = `${inputId}-error`;
-
-  return (
-    <label className="block">
-      <span className="mb-2 block text-sm font-semibold text-slate-700">
-        {label}
-      </span>
-      <input
-        id={inputId}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-        className="field-input"
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-        {...(validationField ? getValidationFieldProps(validationField) : {})}
+      {/* DIÁLOGO DE CONFIRMACIÓN SUSPENDER / REACTIVAR */}
+      <ConfirmDialog
+        isOpen={confirmToggle !== null}
+        title={
+          confirmToggle?.nextStatus === "suspended"
+            ? "Suspender usuario"
+            : "Reactivar usuario"
+        }
+        description={
+          confirmToggle?.nextStatus === "suspended"
+            ? `¿Deseas suspender a "${confirmToggle.member.fullName}"? Dejará de poder entrar a la estación con su PIN (y su acceso web quedará bloqueado) hasta que lo reactives.`
+            : `¿Deseas reactivar a "${confirmToggle?.member.fullName}" para que vuelva a operar en la sucursal?`
+        }
+        confirmLabel={
+          confirmToggle?.nextStatus === "suspended" ? "Suspender" : "Reactivar"
+        }
+        cancelLabel="Cancelar"
+        onConfirm={() => void handleConfirmStatusToggle()}
+        onCancel={() => setConfirmToggle(null)}
       />
-      {error && (
-        <p id={errorId} className="mt-2 text-sm font-medium text-red-600">
-          {error}
-        </p>
-      )}
-    </label>
+    </div>
   );
-}
-
-function SelectField({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: Array<{ value: string; label: string }>;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label className="block">
-      <span className="mb-2 block text-sm font-semibold text-slate-700">
-        {label}
-      </span>
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className="field-input"
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function StepButton({
-  active,
-  children,
-  onClick,
-}: {
-  active: boolean;
-  children: React.ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`rounded-lg border px-3 py-2 text-sm font-semibold transition ${active
-        ? "border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]"
-        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-        }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-
-
-function getUserFormErrors(form: UserFormState): UserFormErrors {
-  return {
-    ...(form.firstName.trim() === ""
-      ? { firstName: "Este campo es obligatorio." }
-      : {}),
-    ...(form.lastName.trim() === ""
-      ? { lastName: "Este campo es obligatorio." }
-      : {}),
-    ...(form.username.trim() === ""
-      ? { username: "Este campo es obligatorio." }
-      : {}),
-  };
-}
-
-function getConfirmTitle(confirmState: ConfirmState): string {
-  if (!confirmState) return "";
-  if (confirmState.type === "suspend") return "Suspender usuario";
-  return "Reactivar usuario";
-}
-
-function getConfirmDescription(confirmState: ConfirmState): string {
-  if (!confirmState) return "";
-  if (confirmState.type === "suspend") {
-    return `La cuenta de ${confirmState.user.displayName} quedará suspendida. Su historial no se eliminará.`;
-  }
-  return `La cuenta de ${confirmState.user.displayName} volverá a estar activa.`;
-}
-
-function getConfirmLabel(confirmState: ConfirmState): string {
-  if (!confirmState) return "Confirmar";
-  if (confirmState.type === "suspend") return "Suspender";
-  return "Reactivar";
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Fecha no disponible";
-  return new Intl.DateTimeFormat("es-MX", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(date);
 }

@@ -1,9 +1,10 @@
 "use client";
 
-import { ChevronDown, Landmark, Wallet } from "lucide-react";
-import { FinancialPopover } from "./FinancialPopover";
-import { formatCurrency } from "@/lib/formatters";
+import { GlowCard, IconBadge, SystemIcons } from "@/components/system";
+import { ChevronDown } from "@/components/system/icons";
 import type { AttentionReason } from "@/lib/finance";
+import { formatCurrency } from "@/lib/formatters";
+import { FinancialPopover } from "./FinancialPopover";
 
 export type FinancialAlert = {
   id: string;
@@ -24,74 +25,102 @@ export function FinancialAlertsPopover({
   const hasCritical = alerts.some((alert) => alert.severity === "critical");
   const totalAlerts = alerts.length;
 
-  const dotClass = hasCritical ? "bg-red-500" : "bg-amber-500";
-  const textClass = hasCritical ? "text-red-700" : "text-amber-700";
+  const tone = hasAlerts ? (hasCritical ? "rose" : "amber") : "mint";
+
+  const textClass = hasAlerts
+    ? hasCritical
+      ? "cc-status-crit-text"
+      : "cc-status-warn-text"
+    : "text-slate-700 dark:text-slate-200";
 
   const button = (
-    <span className="flex items-center gap-1.5">
+    <GlowCard
+      as="span"
+      tone={tone}
+      radius="xl"
+      contentClassName={`flex h-[46px] items-center gap-2 py-1.5 ${
+        compact ? "px-2.5" : "px-2.5 @[1240px]/header:px-3"
+      }`}
+    >
       {hasAlerts ? (
-        <>
-          <span className={`inline-block h-2 w-2 rounded-full ${dotClass}`} aria-hidden="true" />
-          <span className={`whitespace-nowrap text-xs font-medium ${textClass}`}>
-            {compact
-              ? `${totalAlerts}`
-              : totalAlerts === 1
-                ? "1 alerta"
-                : `${totalAlerts} alertas`}
+        <span className="flex items-center gap-1.5">
+          <span
+            className={`whitespace-nowrap text-xs font-bold tabular-nums ${textClass}`}
+          >
+            {compact ? (
+              `${totalAlerts}`
+            ) : (
+              <>
+                <span className="@[1240px]/header:hidden">{totalAlerts}</span>
+                <span className="hidden @[1240px]/header:inline">
+                  {totalAlerts === 1 ? "1 alerta" : `${totalAlerts} alertas`}
+                </span>
+              </>
+            )}
           </span>
-          <ChevronDown className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-        </>
+          <ChevronDown
+            className={`h-3 w-3 opacity-70 ${textClass} ${
+              compact ? "hidden" : "hidden @[1240px]/header:inline"
+            }`}
+            aria-hidden="true"
+          />
+        </span>
       ) : (
-        <>
-          <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-          <span className="whitespace-nowrap text-xs font-medium text-emerald-700">
-            {compact ? "" : "Todo bajo control"}
+        !compact && (
+          <span
+            className={`hidden whitespace-nowrap text-xs font-semibold @[1240px]/header:inline ${textClass}`}
+          >
+            Todo bajo control
           </span>
-        </>
+        )
       )}
-    </span>
+
+      <IconBadge
+        icon={hasAlerts ? SystemIcons.warning : SystemIcons.ok}
+        tone={tone}
+        size="xs"
+      />
+    </GlowCard>
   );
 
   return (
     <FinancialPopover
       button={button}
       title="Alertas importantes"
-      buttonClassName="flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+      buttonClassName="shrink-0 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       align="start"
     >
       {hasAlerts ? (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           {alerts.map((alert) => (
             <div
               key={alert.id}
-              className={`flex items-start gap-2 rounded-lg px-3 py-2.5 ${
-                alert.severity === "critical" ? "bg-red-50" : "bg-amber-50"
-              }`}
+              className="cc-panel-inset flex items-start gap-2.5 rounded-xl px-3 py-2.5"
             >
-              {alert.icon === "balance" ? (
-                <Wallet
-                  className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    alert.severity === "critical" ? "text-red-500" : "text-amber-600"
-                  }`}
-                  aria-hidden="true"
-                />
-              ) : (
-                <Landmark
-                  className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    alert.severity === "critical" ? "text-red-500" : "text-amber-600"
-                  }`}
-                  aria-hidden="true"
-                />
-              )}
+              <IconBadge
+                icon={
+                  alert.icon === "balance"
+                    ? SystemIcons.wallet
+                    : SystemIcons.bank
+                }
+                tone={alert.severity === "critical" ? "rose" : "amber"}
+                size="xs"
+              />
               <div>
-                <p className="text-xs font-semibold text-slate-900">{alert.title}</p>
-                <p className="text-[11px] text-slate-600">{alert.detail}</p>
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  {alert.title}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {alert.detail}
+                </p>
               </div>
             </div>
           ))}
         </div>
       ) : (
-        <p className="px-3 py-2 text-sm text-slate-500">No hay alertas activas.</p>
+        <p className="px-3 py-2 text-sm text-slate-500 dark:text-slate-400">
+          No hay alertas activas.
+        </p>
       )}
     </FinancialPopover>
   );
@@ -100,7 +129,11 @@ export function FinancialAlertsPopover({
 export function attentionReasonToDetail(
   reason: AttentionReason,
   bank: { bankName: string; available: number; remainingMovements?: number },
-): { detail: string; severity: "critical" | "warning"; icon: "balance" | "movement" } {
+): {
+  detail: string;
+  severity: "critical" | "warning";
+  icon: "balance" | "movement";
+} {
   switch (reason) {
     case "critical_balance":
       return {

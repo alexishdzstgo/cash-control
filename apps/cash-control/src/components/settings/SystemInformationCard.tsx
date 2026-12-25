@@ -1,37 +1,36 @@
+import { Database } from "@/components/system/icons";
 import { SettingsCard, SettingsRow } from "./SettingsCard";
 
+const isProduction = process.env.NODE_ENV === "production";
+
 const systemRows = [
-  ["Proyecto", "Proyecto Cero"],
-  ["Versión", "0.9.0"],
-  ["Última actualización", "05/08/2026"],
+  ["Aplicación", "Cash-Control"],
+  ["Contabilidad", "Libro mayor de doble partida"],
   ["Desarrollado por", "Xolobit"],
-  ["Licencia", "Demostración"],
-  ["Entorno", "Mock"],
+  ["Entorno", isProduction ? "Producción" : "Desarrollo"],
 ] as const;
 
 const projectStatusRows = [
-  ["Base de datos", "⏳ Pendiente"],
-  ["Autenticación", "⏳ Pendiente"],
-  ["Respaldo", "⏳ Pendiente"],
-  ["Versión", "0.9.0 Demo"],
+  ["Base de datos", "PostgreSQL activo"],
+  ["Autenticación", "Sesión segura + PIN de operador"],
+  ["Comprobantes", "PDF al vuelo (retiros)"],
 ] as const;
 
 export function SystemInformationCard() {
   return (
     <SettingsCard
       title="Información del sistema"
-      description="Datos técnicos del MVP y estado de sus integraciones principales."
+      description="Estado operativo actual y servicios conectados."
+      icon={Database}
+      iconTone="neutral"
     >
       {systemRows.map(([label, value]) => (
         <SettingsRow key={label} label={label} value={value} />
       ))}
 
-      <div className="mt-4 rounded-lg border border-slate-100 bg-slate-50 px-3 py-3">
-        <p className="text-sm font-semibold text-slate-900">
-          Estado del proyecto
-        </p>
-        <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Estado del sistema
+      <div className="cc-panel-inset mt-4 rounded-xl px-3.5 py-3">
+        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+          Servicios activos
         </p>
         <div className="mt-3 space-y-2">
           {projectStatusRows.map(([label, value]) => (

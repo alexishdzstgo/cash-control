@@ -1,9 +1,13 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, TrendingUp } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useId, useState } from "react";
 import { ModalSection, ModalShell } from "@/components/shared/ModalShell";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  TrendingUp,
+} from "@/components/system/icons";
 import { formatCurrency } from "@/lib/formatters";
 import type {
   BankClosingStory,
@@ -78,7 +82,7 @@ export function CashClosingConfirmation({
     : NaN;
   const availableResult = getResultConfig(
     hasAvailableValue ? Math.round(availableDifference * 100) : NaN,
-    "Caja disponible",
+    "Caja 1",
   );
   const reservedResult = getResultConfig(
     hasReservedValue ? Math.round(reservedDifference * 100) : NaN,
@@ -157,11 +161,13 @@ export function CashClosingConfirmation({
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    <section className="cc-surface-card p-5">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h2 className="text-xl font-bold text-slate-950">Corte de caja</h2>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">
+          <h2 className="text-xl font-bold text-slate-950 dark:text-white">
+            Corte de caja
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm text-slate-500 dark:text-slate-400">
             Cuenta el efectivo físico disponible, el dinero apartado y consulta
             los saldos actuales de bancos.
           </p>
@@ -170,8 +176,10 @@ export function CashClosingConfirmation({
       </div>
 
       <div className="mt-5 space-y-5">
-        <section className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-          <h3 className="text-sm font-bold text-slate-950">Efectivo</h3>
+        <section className="cc-panel-inset rounded-xl p-4">
+          <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+            Efectivo
+          </h3>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <MoneyInput
               label="¿Cuánto efectivo disponible contaste?"
@@ -187,7 +195,7 @@ export function CashClosingConfirmation({
 
           <div className="mt-4 grid gap-3 lg:grid-cols-3">
             <Metric
-              label="Caja disponible"
+              label="Caja 1"
               value={
                 hasAvailableValue
                   ? formatSignedCurrency(availableDifference)
@@ -230,8 +238,10 @@ export function CashClosingConfirmation({
             />
           </div>
         </section>
-        <section className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-          <h3 className="text-sm font-bold text-slate-950">Bancos</h3>
+        <section className="cc-panel-inset rounded-xl p-4">
+          <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+            Bancos
+          </h3>
           <div className="mt-4 grid gap-4 xl:grid-cols-3">
             {bankComparisons.map((bank) => (
               <BankCountCard
@@ -243,12 +253,12 @@ export function CashClosingConfirmation({
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-100 bg-white p-4">
-          <h3 className="text-sm font-bold text-slate-950">
+        <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700/80 dark:bg-slate-900/60">
+          <h3 className="text-sm font-bold text-slate-950 dark:text-white">
             Resultado del corte
           </h3>
           <div className="mt-3 space-y-2">
-            <ResultLine label="Caja disponible" result={availableResult} />
+            <ResultLine label="Caja 1" result={availableResult} />
             <ResultLine
               label="Caja de retiros apartados"
               result={reservedResult}
@@ -262,8 +272,8 @@ export function CashClosingConfirmation({
               />
             ))}
           </div>
-          <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
-            <span className="text-sm font-semibold text-slate-900">
+          <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-200">
               Total en efectivo
             </span>
             <span
@@ -275,7 +285,7 @@ export function CashClosingConfirmation({
             </span>
           </div>
           <div className="mt-2 flex items-center justify-between gap-3">
-            <span className="text-sm font-semibold text-slate-900">
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-200">
               Total bancos
             </span>
             <span
@@ -294,7 +304,7 @@ export function CashClosingConfirmation({
             </span>
           </div>
           <div className="mt-2 flex items-center justify-between gap-3">
-            <span className="text-sm font-semibold text-slate-900">
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-200">
               Diferencia total controlada
             </span>
             <span
@@ -311,7 +321,7 @@ export function CashClosingConfirmation({
       <div className="mt-4">
         <label
           htmlFor={observationsId}
-          className="block text-sm font-medium text-slate-700"
+          className="block text-sm font-medium text-slate-700 dark:text-slate-200"
         >
           Observaciones
         </label>
@@ -321,22 +331,22 @@ export function CashClosingConfirmation({
           onChange={(event) => onObservationsChange(event.target.value)}
           placeholder="Agrega una explicación si existe una diferencia."
           rows={4}
-          className={`mt-1 w-full rounded-xl border bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition ${
+          className={`field-input mt-1 w-full rounded-xl px-4 py-2.5 text-sm ${
             showObservationError
-              ? "border-red-300 focus:border-red-500 focus:ring-1 focus:ring-red-500"
-              : "border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              ? "border-red-300 focus:border-red-500 focus:ring-1 focus:ring-red-500 dark:border-rose-500/50"
+              : ""
           }`}
         />
         {showObservationError ? (
-          <p className="mt-1 text-xs text-red-600">
+          <p className="mt-1 text-xs text-red-600 dark:text-rose-400">
             Agrega una explicación antes de cerrar el corte.
           </p>
         ) : hasAnyDifference ? (
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Agrega una explicación antes de cerrar el corte.
           </p>
         ) : (
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Las observaciones son opcionales cuando todos los recursos cuadran.
           </p>
         )}
@@ -359,7 +369,7 @@ export function CashClosingConfirmation({
       {dialogState === "confirming" && (
         <ModalShell
           title="Confirmar cierre de caja"
-          description="Revisa por ultima vez los datos antes de cerrar el corte."
+          description="Revisa por última vez los datos antes de cerrar el corte."
           maxWidth="lg"
           footer={
             <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
@@ -396,7 +406,7 @@ export function CashClosingConfirmation({
               </div>
 
               <ModalResourceSummary
-                title="Caja disponible"
+                title="Caja 1"
                 rows={[
                   ["Esperado", availableCash],
                   ["Contado", countedAvailable],
@@ -456,33 +466,33 @@ export function CashClosingConfirmation({
               />
 
               <ModalSection>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   {commissionTitle}
                 </p>
-                <p className="mt-2 text-lg font-bold text-slate-950 tabular-nums">
+                <p className="mt-2 text-lg font-bold text-slate-950 tabular-nums dark:text-white">
                   {formatCurrency(commissionProfit.totalCommissionProfit)}
                 </p>
-                <div className="mt-3 space-y-1 text-xs text-slate-500">
+                <div className="mt-3 space-y-1 text-xs text-slate-500 dark:text-slate-400">
                   <div className="flex items-center justify-between gap-2">
-                    <span>Caja física</span>
-                    <span className="font-semibold tabular-nums text-slate-700">
+                    <span>Caja 1</span>
+                    <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
                       {formatCurrency(commissionProfit.cashCommissionProfit)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span>Bancos</span>
-                    <span className="font-semibold tabular-nums text-slate-700">
+                    <span className="font-semibold text-slate-700 tabular-nums dark:text-slate-200">
                       {formatCurrency(commissionProfit.bankCommissionProfit)}
                     </span>
                   </div>
                 </div>
               </ModalSection>
 
-              <div className="border-t border-slate-100 pt-3">
-                <p className="text-sm font-medium text-slate-700">
+              <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
                   Observaciones
                 </p>
-                <p className="mt-1 text-sm text-slate-600">
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
                   {observations.trim() || "Sin observaciones."}
                 </p>
               </div>
@@ -513,11 +523,14 @@ function MoneyInput({
 
   return (
     <div>
-      <label htmlFor={id} className="block text-sm font-medium text-slate-700">
+      <label
+        htmlFor={id}
+        className="block text-sm font-medium text-slate-700 dark:text-slate-200"
+      >
         {label}
       </label>
       <div className="relative mt-1">
-        <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm text-slate-500">
+        <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm text-slate-500 dark:text-slate-400">
           $
         </span>
         <input
@@ -527,15 +540,17 @@ function MoneyInput({
           value={value}
           onChange={handleChange}
           placeholder="0.00"
-          className={`w-full rounded-xl border bg-white py-2.5 pr-4 pl-9 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition ${
+          className={`field-input w-full rounded-xl py-2.5 pr-4 pl-9 text-sm tabular-nums ${
             hasInvalidValue
-              ? "border-red-300 focus:border-red-500 focus:ring-1 focus:ring-red-500"
-              : "border-slate-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              ? "border-red-300 focus:border-red-500 focus:ring-1 focus:ring-red-500 dark:border-rose-500/50"
+              : ""
           }`}
         />
       </div>
       {hasInvalidValue && (
-        <p className="mt-1 text-xs text-red-600">Ingresa un monto válido.</p>
+        <p className="mt-1 text-xs text-red-600 dark:text-rose-400">
+          Ingresa un monto válido.
+        </p>
       )}
     </div>
   );
@@ -555,7 +570,7 @@ function BankCountCard({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="rounded-xl border border-slate-100 bg-white p-4">
+    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700/80 dark:bg-slate-900/70">
       <MoneyInput
         label={`¿Qué saldo ves actualmente en ${bank.bankName}?`}
         value={bank.countedValue}
@@ -584,7 +599,7 @@ function Metric({
   label,
   value,
   helper,
-  valueClassName = "text-slate-950",
+  valueClassName = "text-slate-950 dark:text-white",
 }: {
   label: string;
   value: string;
@@ -592,14 +607,16 @@ function Metric({
   valueClassName?: string;
 }) {
   return (
-    <div className="rounded-xl border border-slate-100 bg-white p-4">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700/80 dark:bg-slate-900/70">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
         {label}
       </p>
       <p className={`mt-2 text-xl font-bold tabular-nums ${valueClassName}`}>
         {value}
       </p>
-      <p className="mt-2 text-xs text-slate-500">{helper}</p>
+      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+        {helper}
+      </p>
     </div>
   );
 }
@@ -607,7 +624,7 @@ function Metric({
 function TinyMetric({
   label,
   value,
-  className = "text-slate-900",
+  className = "text-slate-900 dark:text-white",
 }: {
   label: string;
   value: string;
@@ -615,7 +632,7 @@ function TinyMetric({
 }) {
   return (
     <div>
-      <p className="text-[11px] text-slate-500">{label}</p>
+      <p className="text-[11px] text-slate-500 dark:text-slate-400">{label}</p>
       <p className={`mt-1 text-xs font-semibold tabular-nums ${className}`}>
         {value}
       </p>
@@ -631,8 +648,10 @@ function ResultLine({
   result: ResultConfig;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2">
-      <span className="text-sm text-slate-700">{label}</span>
+    <div className="cc-panel-inset flex items-center justify-between gap-3 rounded-lg px-3 py-2">
+      <span className="text-sm text-slate-700 dark:text-slate-200">
+        {label}
+      </span>
       <StatusPill result={result} />
     </div>
   );
@@ -654,7 +673,7 @@ function ModalResourceSummary({
   title,
   rows,
   differenceIndex,
-  differenceClassName = "text-slate-950",
+  differenceClassName = "text-slate-950 dark:text-white",
 }: {
   title: string;
   rows: Array<readonly [string, number]>;
@@ -663,19 +682,21 @@ function ModalResourceSummary({
 }) {
   return (
     <ModalSection>
-      <h3 className="text-sm font-bold text-slate-950">{title}</h3>
+      <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+        {title}
+      </h3>
       <div className="mt-3 space-y-2">
         {rows.map(([label, value], index) => (
           <div
             key={label}
             className="flex items-center justify-between gap-3 text-sm"
           >
-            <span className="text-slate-600">{label}</span>
+            <span className="text-slate-600 dark:text-slate-300">{label}</span>
             <span
               className={`font-semibold tabular-nums ${
                 index === differenceIndex
                   ? differenceClassName
-                  : "text-slate-950"
+                  : "text-slate-950 dark:text-white"
               }`}
             >
               {index === differenceIndex
@@ -721,9 +742,11 @@ function getResultConfig(differenceCents: number, resourceName: string) {
       title: "Por contar",
       description: `Captura ${resourceName} para calcular la diferencia.`,
       icon: TrendingUp,
-      badgeClassName: "bg-slate-100 text-slate-600",
-      stateBlockClassName: "bg-slate-50 text-slate-700",
-      valueClassName: "text-slate-600",
+      badgeClassName:
+        "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+      stateBlockClassName:
+        "bg-slate-50 text-slate-700 dark:bg-slate-800/70 dark:text-slate-200",
+      valueClassName: "text-slate-600 dark:text-slate-300",
     };
   }
 
@@ -732,9 +755,11 @@ function getResultConfig(differenceCents: number, resourceName: string) {
       title: "Correcto",
       description: "Coincide con lo registrado por el sistema.",
       icon: CheckCircle2,
-      badgeClassName: "bg-emerald-50 text-emerald-700",
-      stateBlockClassName: "bg-emerald-50 text-emerald-700",
-      valueClassName: "text-emerald-700",
+      badgeClassName:
+        "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+      stateBlockClassName:
+        "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+      valueClassName: "text-emerald-700 dark:text-emerald-300",
     };
   }
 
@@ -743,9 +768,11 @@ function getResultConfig(differenceCents: number, resourceName: string) {
       title: "Faltante",
       description: "Hay menos de lo esperado.",
       icon: AlertTriangle,
-      badgeClassName: "bg-red-50 text-red-700",
-      stateBlockClassName: "bg-red-50 text-red-700",
-      valueClassName: "text-red-700",
+      badgeClassName:
+        "bg-red-50 text-red-700 dark:bg-rose-500/15 dark:text-rose-300",
+      stateBlockClassName:
+        "bg-red-50 text-red-700 dark:bg-rose-500/15 dark:text-rose-300",
+      valueClassName: "text-red-700 dark:text-rose-300",
     };
   }
 
@@ -753,8 +780,10 @@ function getResultConfig(differenceCents: number, resourceName: string) {
     title: "Sobrante",
     description: "Hay más de lo esperado.",
     icon: TrendingUp,
-    badgeClassName: "bg-blue-50 text-blue-700",
-    stateBlockClassName: "bg-blue-50 text-blue-700",
-    valueClassName: "text-blue-700",
+    badgeClassName:
+      "bg-blue-50 text-blue-700 dark:bg-sky-500/15 dark:text-sky-300",
+    stateBlockClassName:
+      "bg-blue-50 text-blue-700 dark:bg-sky-500/15 dark:text-sky-300",
+    valueClassName: "text-blue-700 dark:text-sky-300",
   };
 }

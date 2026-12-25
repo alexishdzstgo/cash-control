@@ -1,1 +1,0 @@
-Invalid project directory provided, no such directory: C:\Users\alex\Documents\xolobit\apps\cash-control\;

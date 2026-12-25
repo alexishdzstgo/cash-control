@@ -3,19 +3,31 @@
 import { useRef, useState } from "react";
 import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
 import { useCommissionRules } from "@/components/commissions/CommissionRulesContext";
+import { useReceiptPreferences } from "@/components/receipts/ReceiptPreferencesContext";
+import { useMockSession } from "@/components/session/MockSessionContext";
 import {
   ModalInfoItem,
   ModalSection,
   ModalShell,
 } from "@/components/shared/ModalShell";
+import { useNotification } from "@/components/shared/NotificationProvider";
+import { useShift } from "@/components/shifts/ShiftContext";
+import { IconBadge } from "@/components/system";
+import { AlertTriangle, Download } from "@/components/system/icons";
 import {
   calculateCommission,
   centsToPesos,
   pesosToCents,
 } from "@/lib/commission";
-import { formatCurrency, formatDateTime } from "@/lib/formatters";
+import {
+  capitalizeWordsInput,
+  formatCurrency,
+  formatDateTime,
+} from "@/lib/formatters";
 import { focusFirstInvalidField } from "@/lib/formValidationFocus";
 import { getPendingWithdrawalReasonLabel } from "@/lib/pendingWithdrawalReasons";
+import { buildReceiptData } from "@/lib/receipt";
+import { downloadWithdrawalReceiptPdf } from "@/lib/receiptPdf";
 import type { Operation } from "@/types/operation";
 import type { WithdrawalCommissionMode } from "@/types/withdrawal";
 
@@ -28,22 +40,22 @@ const commissionModeOptions: Array<{
   label: string;
   description: string;
 }> = [
-    {
-      value: "deposited",
-      label: "Comisión depositada por el cliente",
-      description: "La comisión se recibió en el banco de recepción.",
-    },
-    {
-      value: "cash",
-      label: "Comisión pagada en efectivo",
-      description: "La comisión se recibió en caja física.",
-    },
-    {
-      value: "deducted",
-      label: "Comisión descontada del retiro",
-      description: "La comisión se descuenta del efectivo entregado.",
-    },
-  ];
+  {
+    value: "deposited",
+    label: "Comisión depositada por el cliente",
+    description: "La comisión se recibió en el banco de recepción.",
+  },
+  {
+    value: "cash",
+    label: "Comisión pagada en efectivo",
+    description: "La comisión se recibió en Caja 1.",
+  },
+  {
+    value: "deducted",
+    label: "Comisión descontada del retiro",
+    description: "La comisión se descuenta del efectivo entregado.",
+  },
+];
 
 type DeliveryDialogProps = {
   operation: Operation | null;
@@ -72,6 +84,11 @@ function PendingWithdrawalDeliveryFlow({
   const { deliverPendingWithdrawal, canDeliverPendingWithdrawal } =
     useBusinessFunds();
   const { rules: commissionRules } = useCommissionRules();
+  const { businessIdentity, preferences: receiptPreferences } =
+    useReceiptPreferences();
+  const { authenticatedUser } = useMockSession();
+  const { currentShift } = useShift();
+  const { showSuccess } = useNotification();
   const busy = useRef(false);
   const [receiverName, setReceiverName] = useState("");
   const [commissionMode, setCommissionMode] = useState<
@@ -165,7 +182,24 @@ function PendingWithdrawalDeliveryFlow({
       return;
     }
 
-    if (result.operation) onDelivered?.(result.operation);
+    if (result.operation) {
+      const receipt = buildReceiptData({
+        operation: result.operation,
+        deliveredBy:
+          result.operation.pendingDelivery?.deliveredBy ??
+          authenticatedUser?.userName,
+        responsibleUser: currentShift?.responsibleUserName,
+      });
+      const filename = downloadWithdrawalReceiptPdf({
+        data: receipt,
+        businessIdentity,
+        preferences: receiptPreferences,
+      });
+      showSuccess(
+        `Entrega guardada correctamente. Ticket PDF descargado (${filename}).`,
+      );
+      onDelivered?.(result.operation);
+    }
     onClose();
   }
 
@@ -178,7 +212,7 @@ function PendingWithdrawalDeliveryFlow({
       isDelivering={isDelivering}
       canDeliver={canDeliverPendingWithdrawal()}
       onReceiverNameChange={(value) => {
-        setReceiverName(value);
+        setReceiverName(capitalizeWordsInput(value));
         setDeliveryErrors((current) => ({
           ...current,
           receiverName: undefined,
@@ -249,7 +283,8 @@ function ConfirmPendingWithdrawalDeliveryDialog({
             onClick={onConfirm}
             disabled={isDelivering || !canDeliver}
           >
-            {isDelivering ? "Confirmando..." : "Confirmar entrega"}
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {isDelivering ? "Confirmando..." : "Confirmar y generar PDF"}
           </button>
         </div>
       }
@@ -283,10 +318,10 @@ function ConfirmPendingWithdrawalDeliveryDialog({
         <div>
           <label
             htmlFor="pending-delivery-receiver"
-            className="mb-2 block text-sm font-semibold text-slate-700"
+            className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
           >
             Persona que recibe
-            <span className="ml-1 text-red-500">*</span>
+            <span className="ml-1 text-rose-500">*</span>
           </label>
           <input
             id="pending-delivery-receiver"
@@ -305,7 +340,7 @@ function ConfirmPendingWithdrawalDeliveryDialog({
           {errors.receiverName && (
             <p
               id="pending-delivery-receiver-error"
-              className="mt-2 text-sm font-medium text-red-600"
+              className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
             >
               {errors.receiverName}
             </p>
@@ -321,9 +356,9 @@ function ConfirmPendingWithdrawalDeliveryDialog({
           }
           data-validation-field="pendingDeliveryCommissionMode"
         >
-          <legend className="mb-2 block text-sm font-semibold text-slate-700">
+          <legend className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200">
             Forma de cobrar la comisión
-            <span className="ml-1 text-red-500">*</span>
+            <span className="ml-1 text-rose-500">*</span>
           </legend>
           <div className="grid gap-3 lg:grid-cols-3">
             {commissionModeOptions.map((option) => {
@@ -331,10 +366,11 @@ function ConfirmPendingWithdrawalDeliveryDialog({
               return (
                 <label
                   key={option.value}
-                  className={`rounded-xl border p-4 text-sm transition ${isSelected
-                      ? "border-brand-primary bg-blue-50 text-slate-950"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                    }`}
+                  className={`cursor-pointer rounded-xl border p-4 text-sm transition ${
+                    isSelected
+                      ? "border-blue-500 bg-blue-50/70 ring-2 ring-blue-500/20 text-slate-950 dark:border-blue-500 dark:bg-blue-500/15 dark:text-white"
+                      : "cc-panel-inset text-slate-700 hover:border-slate-300 dark:text-slate-200 dark:hover:border-slate-600"
+                  }`}
                 >
                   <input
                     type="radio"
@@ -345,7 +381,7 @@ function ConfirmPendingWithdrawalDeliveryDialog({
                     className="sr-only"
                   />
                   <span className="block font-semibold">{option.label}</span>
-                  <span className="mt-1 block leading-5 text-slate-500">
+                  <span className="mt-1 block leading-5 text-slate-500 dark:text-slate-400">
                     {option.description}
                   </span>
                 </label>
@@ -355,7 +391,7 @@ function ConfirmPendingWithdrawalDeliveryDialog({
           {errors.commissionMode && (
             <p
               id="pending-delivery-commission-mode-error"
-              className="mt-2 text-sm font-medium text-red-600"
+              className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
             >
               {errors.commissionMode}
             </p>
@@ -363,8 +399,9 @@ function ConfirmPendingWithdrawalDeliveryDialog({
         </fieldset>
 
         {errors.operation && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
-            {errors.operation}
+          <div className="cc-panel-inset flex items-start gap-2.5 rounded-xl border-rose-200 px-4 py-3 text-sm font-medium text-rose-700 dark:border-rose-500/40 dark:text-rose-300">
+            <IconBadge icon={AlertTriangle} tone="rose" size="xs" />
+            <span>{errors.operation}</span>
           </div>
         )}
       </div>

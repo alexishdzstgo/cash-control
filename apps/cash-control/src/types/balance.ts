@@ -38,6 +38,10 @@ export type BankAccountBalance = {
   lowBalanceThreshold?: number;
   /** Umbral de saldo crítico (disponible) */
   criticalBalanceThreshold?: number;
+  /** En V2, true únicamente si la cuenta está en $0.00 sin movimientos ni cortes */
+  canDelete?: boolean;
+  /** Motivo por el cual la cuenta está protegida por auditoría y solo puede desactivarse */
+  deleteBlockedReason?: string | null;
 };
 
 export type CashBalance = {
@@ -52,4 +56,15 @@ export type CashBalance = {
   lowBalanceThreshold?: number;
   /** Umbral de saldo crítico (disponible) */
   criticalBalanceThreshold?: number;
+  /** En V2, true únicamente si la cuenta está en $0.00 sin movimientos ni cortes */
+  canDelete?: boolean;
+  /** Motivo por el cual la cuenta está protegida por auditoría y solo puede desactivarse */
+  deleteBlockedReason?: string | null;
+};
+
+export type CashReserveBalance = {
+  id: string;
+  code: string;
+  name: string;
+  balance: number;
 };

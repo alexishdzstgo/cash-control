@@ -68,7 +68,7 @@ export function AuditDetailsModal({ event, onClose }: AuditDetailsModalProps) {
     >
       <div className="space-y-4">
         <ModalSection>
-          <h3 className="mb-4 text-sm font-bold text-slate-900">
+          <h3 className="mb-4 text-sm font-bold text-slate-900 dark:text-white">
             Información de la operación
           </h3>
           <div className="grid gap-4 md:grid-cols-2">
@@ -105,7 +105,7 @@ export function AuditDetailsModal({ event, onClose }: AuditDetailsModalProps) {
         </ModalSection>
 
         <ModalSection>
-          <h3 className="mb-4 text-sm font-bold text-slate-900">
+          <h3 className="mb-4 text-sm font-bold text-slate-900 dark:text-white">
             {event.kind === "correction" ? "Corrección" : "Aclaración"}
           </h3>
           <div className="grid gap-4 md:grid-cols-2">
@@ -138,21 +138,21 @@ export function AuditDetailsModal({ event, onClose }: AuditDetailsModalProps) {
 
         {event.kind === "correction" && (
           <ModalSection>
-            <h3 className="mb-4 text-sm font-bold text-slate-900">
+            <h3 className="mb-4 text-sm font-bold text-slate-900 dark:text-white">
               Valores modificados
             </h3>
             <div className="space-y-3">
               {changes.map((change) => (
                 <div
                   key={change.label}
-                  className="grid gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-sm md:grid-cols-[160px_1fr]"
+                  className="cc-panel-inset grid gap-2 rounded-lg px-3 py-2 text-sm md:grid-cols-[160px_1fr]"
                 >
-                  <span className="font-semibold text-slate-700">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
                     {change.label}
                   </span>
-                  <span className="text-slate-600">
+                  <span className="text-slate-600 dark:text-slate-300">
                     {change.before} →{" "}
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-slate-900 dark:text-white">
                       {change.after}
                     </span>
                   </span>

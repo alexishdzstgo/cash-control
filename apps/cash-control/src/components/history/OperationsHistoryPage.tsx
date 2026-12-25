@@ -1,27 +1,146 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
+import { useReceiptPreferences } from "@/components/receipts/ReceiptPreferencesContext";
 import { useMockSession } from "@/components/session/MockSessionContext";
 import {
   ModalInfoItem,
   ModalSection,
   ModalShell,
 } from "@/components/shared/ModalShell";
+import { useNotification } from "@/components/shared/NotificationProvider";
+import { PageHeader } from "@/components/shared/PageHeader";
 import { useShift } from "@/components/shifts/ShiftContext";
+import { IconBadge } from "@/components/system";
+import { AlertTriangle } from "@/components/system/icons";
 import { PendingWithdrawalDeliveryDialog } from "@/components/withdrawals/PendingWithdrawalDeliveryDialog";
 import { useOperationsHistory } from "@/hooks/useOperationsHistory";
+import type { OtherMovementItem } from "@/lib/api-v2/types";
 import {
   type CorrectionActor,
   canCorrectRecord,
 } from "@/lib/correctionPermissions";
 import { formatCurrency } from "@/lib/formatters";
 import { focusFirstInvalidField } from "@/lib/formValidationFocus";
-import type { Operation } from "@/types/operation";
-import { HistoryFilters } from "./HistoryFilters";
+import { buildReceiptData } from "@/lib/receipt";
+import {
+  downloadWithdrawalReceiptPdf,
+  printWithdrawalReceiptPdfInSameTab,
+} from "@/lib/receiptPdf";
+import type { AdministrativeMovement } from "@/types/administrativeMovement";
+import {
+  type HistoryOperation,
+  isClientOperation,
+  type Operation,
+} from "@/types/operation";
+import { HistoryFilters, type HistoryShiftOption } from "./HistoryFilters";
 import { OperationCorrectionModal } from "./OperationCorrectionModal";
 import { OperationDetailsModal } from "./OperationDetailsModal";
 import { OperationsTable } from "./OperationsTable";
+
+function mapOtherMovementToHistoryOperation(
+  item: OtherMovementItem,
+): HistoryOperation {
+  const historyType =
+    item.direction === "bank_in_cash_out"
+      ? "otro_cobro_tienda"
+      : item.direction === "bank_out_cash_in"
+        ? "otro_pago_tienda"
+        : item.direction === "income"
+          ? "otro_ingreso"
+          : "otro_egreso";
+
+  const cashName = item.counterpartResourceName || "Caja 1";
+
+  return {
+    id: `other:${item.id}`,
+    shiftId: item.shiftId,
+    type: historyType,
+    status: item.status === "reversed" ? "cancelado" : "completado",
+    folio: item.folio,
+    bankFolio: item.reference
+      ? `${item.folio} · ${item.reference}`
+      : item.folio,
+    bankReference: item.reference ?? undefined,
+    amount: item.amountPesos,
+    commission: 0,
+    total: item.amountPesos,
+    senderName: item.reason,
+    receiverName: item.resourceName,
+    bankFrom:
+      item.direction === "bank_in_cash_out"
+        ? cashName
+        : item.direction === "bank_out_cash_in" || item.direction === "expense"
+          ? item.resourceName
+          : undefined,
+    bankTo:
+      item.direction === "bank_in_cash_out" || item.direction === "income"
+        ? item.resourceName
+        : item.direction === "bank_out_cash_in"
+          ? cashName
+          : undefined,
+    bankResourceId: item.resourceId,
+    observations: item.reason,
+    createdAt: item.createdAt,
+    createdBy: item.createdByName,
+    createdByUserId: item.createdByMemberId,
+    isEdited: item.isEdited,
+    editedAt: item.editedAt ?? undefined,
+    editedBy: item.editedByName ?? undefined,
+    otherMovement: item,
+  };
+}
+
+function mapAdministrativeMovementToHistoryOperation(
+  item: AdministrativeMovement,
+): HistoryOperation {
+  const isTransfer = item.v2Category === "transfer_internal";
+  const type = isTransfer
+    ? "fondo_transferencia"
+    : item.movementType === "income"
+      ? "fondo_ingreso"
+      : "fondo_egreso";
+
+  const folio = item.folio?.trim() || item.id.slice(0, 8).toUpperCase();
+  const amountPesos = item.amountCents / 100;
+  const originName = item.originResourceName ?? undefined;
+  const destName = item.destinationResourceName ?? undefined;
+
+  return {
+    id: `admin:${item.id}`,
+    shiftId: item.shiftId,
+    type,
+    status: "completado",
+    folio,
+    bankFolio: folio,
+    amount: amountPesos,
+    commission: 0,
+    total: amountPesos,
+    senderName:
+      item.explanation ||
+      (isTransfer
+        ? `${originName ?? "Origen"} → ${destName ?? "Destino"}`
+        : item.resourceName),
+    receiverName: destName ?? originName ?? item.resourceName,
+    bankFrom:
+      originName ??
+      (item.movementType === "withdrawal" ? item.resourceName : undefined),
+    bankTo:
+      destName ??
+      (item.movementType === "income" ? item.resourceName : undefined),
+    bankResourceId: item.resourceId,
+    observations: item.explanation,
+    createdAt: item.createdAt,
+    createdBy: item.createdByUserName,
+    createdByUserId: item.createdByUserId,
+    isEdited: item.isEdited,
+    editedAt: item.editedAt,
+    editedBy: item.editedByUserName,
+    administrativeMovement: item,
+  };
+}
 
 const clarificationReasons = [
   "Error de captura detectado",
@@ -36,6 +155,7 @@ type ClarificationField = "reason" | "note";
 type ClarificationErrors = Partial<Record<ClarificationField, string>>;
 
 export function OperationsHistoryPage() {
+  const router = useRouter();
   const [operationToDeliver, setOperationToDeliver] =
     useState<Operation | null>(null);
   const [operationToClarify, setOperationToClarify] =
@@ -53,13 +173,18 @@ export function OperationsHistoryPage() {
   const [isSavingClarification, setIsSavingClarification] = useState(false);
   const [correctionError, setCorrectionError] = useState<string | null>(null);
   const [isSavingCorrection, setIsSavingCorrection] = useState(false);
+  const { showSuccess, showError } = useNotification();
   const {
     operations,
+    movements: administrativeMovements,
+    otherMovements,
     canDeliverPendingWithdrawal,
     addOperationClarification,
     correctClientOperation,
   } = useBusinessFunds();
   const { authenticatedUser, getActiveParticipation } = useMockSession();
+  const { businessIdentity, preferences: receiptPreferences } =
+    useReceiptPreferences();
   const correctionActor: CorrectionActor = {
     actorUserId: authenticatedUser?.userId ?? "",
     actorUserName: authenticatedUser?.userName ?? "Usuario no disponible",
@@ -68,12 +193,66 @@ export function OperationsHistoryPage() {
       authenticatedUser && getActiveParticipation(authenticatedUser.userId),
     ),
   };
-  const { currentShift } = useShift();
-  const canCorrectOperation = (operation: Operation) =>
+  const { currentShift, shifts } = useShift();
+  const activeShiftId =
+    currentShift?.status === "open" ? currentShift.id : null;
+  const defaultShiftFilter = activeShiftId ? "current" : "todos";
+
+  const shiftOptions = useMemo<HistoryShiftOption[]>(() => {
+    const options: HistoryShiftOption[] = [];
+
+    if (activeShiftId && currentShift) {
+      options.push({
+        value: "current",
+        label: `Turno actual (${currentShift.folio})`,
+      });
+    }
+
+    options.push({
+      value: "todos",
+      label: "Todos los turnos",
+    });
+
+    const closedShifts = shifts
+      .filter((s) => s.id !== activeShiftId)
+      .slice(0, 15);
+
+    for (const shift of closedShifts) {
+      const openedDate = new Date(shift.openedAt);
+      const shortDate = Number.isNaN(openedDate.getTime())
+        ? ""
+        : new Intl.DateTimeFormat("es-MX", {
+            day: "2-digit",
+            month: "short",
+          }).format(openedDate);
+      options.push({
+        value: shift.id,
+        label: shortDate ? `${shift.folio} · ${shortDate}` : shift.folio,
+      });
+    }
+
+    return options;
+  }, [activeShiftId, currentShift, shifts]);
+
+  const historyOperations = useMemo<HistoryOperation[]>(
+    () => [
+      ...operations,
+      ...otherMovements.map(mapOtherMovementToHistoryOperation),
+      ...administrativeMovements.map(
+        mapAdministrativeMovementToHistoryOperation,
+      ),
+    ],
+    [operations, otherMovements, administrativeMovements],
+  );
+
+  const canCorrectOperation = (operation: HistoryOperation) =>
     Boolean(
-      currentShift?.status === "open" &&
-      operation.shiftId === currentShift.id &&
-      canCorrectRecord(operation, correctionActor),
+      isClientOperation(operation) &&
+        currentShift?.status === "open" &&
+        operation.shiftId === currentShift.id &&
+        operation.status !== "pendiente" &&
+        operation.status !== "cancelado" &&
+        canCorrectRecord(operation, correctionActor),
     );
 
   const {
@@ -82,6 +261,7 @@ export function OperationsHistoryPage() {
     dateTo,
     statusFilter,
     typeFilter,
+    shiftFilter,
     currentPage,
     selectedOperationId,
     filteredOperations,
@@ -95,20 +275,22 @@ export function OperationsHistoryPage() {
     updateDateTo,
     updateStatusFilter,
     updateTypeFilter,
+    updateShiftFilter,
     clearFilters,
-  } = useOperationsHistory(operations);
+  } = useOperationsHistory(historyOperations, activeShiftId);
 
   const selectedOperation = useMemo(
     () =>
       selectedOperationId
-        ? (operations.find(
-          (operation) => operation.id === selectedOperationId,
-        ) ?? null)
+        ? (historyOperations.find(
+            (operation) => operation.id === selectedOperationId,
+          ) ?? null)
         : null,
-    [operations, selectedOperationId],
+    [historyOperations, selectedOperationId],
   );
 
-  function openClarificationDialog(operation: Operation) {
+  function openClarificationDialog(operation: HistoryOperation) {
+    if (!isClientOperation(operation)) return;
     setOperationToClarify(operation);
     setClarificationReason("");
     setClarificationNote("");
@@ -117,8 +299,9 @@ export function OperationsHistoryPage() {
     setClarificationFormError(null);
   }
 
-  function openCorrectionDialog(operation: Operation) {
-    if (!canCorrectOperation(operation)) return;
+  function openCorrectionDialog(operation: HistoryOperation) {
+    if (!isClientOperation(operation) || !canCorrectOperation(operation))
+      return;
     setOperationToCorrect(operation);
     setCorrectionError(null);
   }
@@ -139,6 +322,8 @@ export function OperationsHistoryPage() {
     reasonDetails?: string;
   }) {
     if (!operationToCorrect || isSavingCorrection) return;
+
+    const wasWithdrawal = operationToCorrect.type === "retiro";
 
     setIsSavingCorrection(true);
     const result = await correctClientOperation({
@@ -162,6 +347,66 @@ export function OperationsHistoryPage() {
     setOperationToCorrect(null);
     setCorrectionError(null);
     setIsSavingCorrection(false);
+
+    // Si se corrigió un retiro, descargar de inmediato el ticket PDF actualizado en segundo plano
+    if (wasWithdrawal && result.operation) {
+      const filename = downloadWithdrawalReceiptPdf({
+        data: buildReceiptData({
+          operation: result.operation,
+          responsibleUser: currentShift?.responsibleUserName,
+        }),
+        businessIdentity,
+        preferences: receiptPreferences,
+      });
+      showSuccess(
+        `Retiro corregido correctamente. Ticket PDF actualizado descargado (${filename}).`,
+      );
+    } else {
+      showSuccess("Corrección guardada correctamente.");
+    }
+  }
+
+  function openWithdrawalReceipt(operation: Operation) {
+    if (operation.type !== "retiro" || operation.status === "cancelado") return;
+    setSelectedOperationId(null);
+    try {
+      printWithdrawalReceiptPdfInSameTab({
+        data: buildReceiptData({
+          operation,
+          responsibleUser: currentShift?.responsibleUserName,
+        }),
+        businessIdentity,
+        preferences: receiptPreferences,
+      });
+    } catch (err) {
+      showError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo imprimir el PDF del ticket.",
+      );
+    }
+  }
+
+  function downloadWithdrawalReceipt(operation: Operation) {
+    if (operation.type !== "retiro" || operation.status === "cancelado") return;
+    setSelectedOperationId(null);
+    try {
+      const filename = downloadWithdrawalReceiptPdf({
+        data: buildReceiptData({
+          operation,
+          responsibleUser: currentShift?.responsibleUserName,
+        }),
+        businessIdentity,
+        preferences: receiptPreferences,
+      });
+      showSuccess(`Ticket descargado (${filename}).`);
+    } catch (err) {
+      showError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo descargar el PDF del ticket.",
+      );
+    }
   }
 
   function closeClarificationDialog() {
@@ -227,17 +472,27 @@ export function OperationsHistoryPage() {
 
   return (
     <div className="space-y-6">
+      <PageHeader
+        title="Historial de operaciones"
+        description="Consulta, filtra, corrige o revisa depósitos, retiros y otros movimientos registrados."
+        className="mb-0"
+      />
+
       <HistoryFilters
         search={search}
         dateFrom={dateFrom}
         dateTo={dateTo}
         statusFilter={statusFilter}
         typeFilter={typeFilter}
+        shiftFilter={shiftFilter}
+        defaultShiftFilter={defaultShiftFilter}
+        shiftOptions={shiftOptions}
         onSearchChange={updateSearch}
         onDateFromChange={updateDateFrom}
         onDateToChange={updateDateTo}
         onStatusFilterChange={updateStatusFilter}
         onTypeFilterChange={updateTypeFilter}
+        onShiftFilterChange={updateShiftFilter}
         onClearFilters={clearFilters}
       />
 
@@ -254,13 +509,20 @@ export function OperationsHistoryPage() {
         onAddClarification={openClarificationDialog}
         canDeliver={canDeliverPendingWithdrawal()}
         onMarkAsDelivered={(operation) => {
-          if (canDeliverPendingWithdrawal()) setOperationToDeliver(operation);
+          if (isClientOperation(operation) && canDeliverPendingWithdrawal()) {
+            setOperationToDeliver(operation);
+          }
         }}
+        onManageOtherMovement={() => router.push("/other-movements")}
+        onManageAdministrativeMovement={() => router.push("/business-funds")}
+        onOpenReceipt={downloadWithdrawalReceipt}
       />
 
       <OperationDetailsModal
         operation={selectedOperation}
         onClose={() => setSelectedOperationId(null)}
+        onOpenReceipt={openWithdrawalReceipt}
+        onDownloadReceipt={downloadWithdrawalReceipt}
       />
 
       <OperationCorrectionModal
@@ -384,10 +646,10 @@ function ClarificationDialog({
         <div>
           <label
             htmlFor="history-clarification-reason"
-            className="mb-2 block text-sm font-semibold text-slate-700"
+            className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
           >
             Motivo de la aclaración
-            <span className="ml-1 text-red-500">*</span>
+            <span className="ml-1 text-rose-500">*</span>
           </label>
           <select
             id="history-clarification-reason"
@@ -409,7 +671,7 @@ function ClarificationDialog({
           {errors.reason && (
             <p
               id="history-clarification-reason-error"
-              className="mt-2 text-sm font-medium text-red-600"
+              className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
             >
               {errors.reason}
             </p>
@@ -419,10 +681,10 @@ function ClarificationDialog({
         <div>
           <label
             htmlFor="history-clarification-note"
-            className="mb-2 block text-sm font-semibold text-slate-700"
+            className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
           >
             Nota de aclaración
-            <span className="ml-1 text-red-500">*</span>
+            <span className="ml-1 text-rose-500">*</span>
           </label>
           <textarea
             id="history-clarification-note"
@@ -438,7 +700,7 @@ function ClarificationDialog({
           {errors.note && (
             <p
               id="history-clarification-note-error"
-              className="mt-2 text-sm font-medium text-red-600"
+              className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
             >
               {errors.note}
             </p>
@@ -448,7 +710,7 @@ function ClarificationDialog({
         <div>
           <label
             htmlFor="history-clarification-reference"
-            className="mb-2 block text-sm font-semibold text-slate-700"
+            className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
           >
             Referencia adicional
           </label>
@@ -463,9 +725,10 @@ function ClarificationDialog({
         </div>
 
         {formError && (
-          <p className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
-            {formError}
-          </p>
+          <div className="cc-panel-inset flex items-center gap-2.5 rounded-xl border-rose-200 px-4 py-3 text-sm font-medium text-rose-700 dark:border-rose-500/40 dark:text-rose-300">
+            <IconBadge icon={AlertTriangle} tone="rose" size="xs" />
+            <span>{formError}</span>
+          </div>
         )}
       </div>
     </ModalShell>

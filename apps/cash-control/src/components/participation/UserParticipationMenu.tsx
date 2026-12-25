@@ -1,41 +1,43 @@
-﻿"use client";
+"use client";
 
-import {
-  ChevronDown,
-  Circle,
-  LogOut,
-  ShieldCheck,
-  UserCheck,
-  UserPlus,
-  UserRound,
-  UserX,
-} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMockSession } from "@/components/session/MockSessionContext";
+import { useNotification } from "@/components/shared/NotificationProvider";
 import { UserAvatar } from "@/components/shared/UserAvatar";
+import { useShift } from "@/components/shifts/ShiftContext";
+import { IconBadge, SystemIcons } from "@/components/system";
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
+} from "@/components/system/icons";
+import { useTerminalSession } from "@/features/session/TerminalSessionContext";
+import { AssumeResponsibilityModal } from "./AssumeResponsibilityModal";
 import { EndParticipationModal } from "./EndParticipationModal";
 import { TransferResponsibilityModal } from "./TransferResponsibilityModal";
-import { AssumeResponsibilityModal } from "./AssumeResponsibilityModal";
-import { useResponsibilityTransfer } from "./useResponsibilityTransfer";
 import { useAssumeResponsibility } from "./useAssumeResponsibility";
-import { useShift } from "@/components/shifts/ShiftContext";
+import {
+  type TransferSuccessPayload,
+  useResponsibilityTransfer,
+} from "./useResponsibilityTransfer";
 
 export function UserParticipationMenu() {
   const router = useRouter();
-  const { isShiftOpen } = useShift();
+  const { showSuccess } = useNotification();
+  const { isShiftOpen, currentShift } = useShift();
+  const terminalSession = useTerminalSession();
+  const shiftIsOpen = isShiftOpen() || terminalSession.hasOpenShift;
+  const activeShiftFolio =
+    terminalSession.shiftFolio || currentShift?.folio || null;
   const {
     authenticatedUser,
     getUserAvatar,
     participants,
-    startParticipation,
-    endParticipation,
-    lockSession,
+    activateParticipation,
     updateAuthenticatedUser,
-    getActiveParticipants,
+    lockSession,
     addActivityEvent,
-    canEndOwnParticipation,
-    isCurrentUserResponsible,
     refreshSessionData,
   } = useMockSession();
 
@@ -43,18 +45,66 @@ export function UserParticipationMenu() {
   const [showEndModal, setShowEndModal] = useState(false);
   const [isEnding, setIsEnding] = useState(false);
 
+  const activeParticipants = participants.filter((p) => p.status === "active");
+  const otherActiveParticipants = activeParticipants.filter(
+    (p) => p.userId !== authenticatedUser?.userId,
+  );
+
+  // Solo se puede transferir el turno a compañeros que tengan participación activa en el turno
+  const eligibleUsers = otherActiveParticipants.map((p) => ({
+    userId: p.userId,
+    userName: p.userName,
+  }));
+
+  const handleTransferSuccess = useCallback(
+    async ({
+      newResponsible,
+      endedOwnParticipation,
+    }: TransferSuccessPayload) => {
+      addActivityEvent(
+        `Responsabilidad del turno transferida a ${newResponsible.userName}`,
+      );
+
+      if (endedOwnParticipation) {
+        showSuccess(
+          `Turno transferido a ${newResponsible.userName}. Tu participación ha finalizado.`,
+        );
+        setIsOpen(false);
+        setShowEndModal(false);
+        try {
+          await fetch("/api/v2/workstation/lock-session", { method: "POST" });
+        } catch {}
+        lockSession();
+        router.push("/workstation");
+      } else {
+        // Regla 16.7: Se mantiene la sesión del emisor sin cambio silencioso de cuenta
+        showSuccess(
+          `Turno transferido a ${newResponsible.userName}. Ahora participas como apoyo.`,
+        );
+      }
+    },
+    [addActivityEvent, showSuccess, lockSession, router],
+  );
+
   const {
-    transferSummary,
     showTransferModal,
     selectedTransferUser,
     transferPin,
     transferError,
+    endMyParticipation,
     isEnding: isTransferEnding,
     openTransfer,
     closeTransfer,
+    selectUser,
+    clearSelectedUser,
     handlePinChange,
+    handleEndMyParticipationChange,
     handleTransferConfirm,
-  } = useResponsibilityTransfer();
+  } = useResponsibilityTransfer(
+    eligibleUsers,
+    refreshSessionData,
+    handleTransferSuccess,
+  );
 
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -83,18 +133,8 @@ export function UserParticipationMenu() {
     };
   }, [isOpen]);
 
-
-
-
-
-  // We no longer need a dedicated realParticipants state. 
-  // We just rely on MockSessionContext which is the single source of truth.
-  const activeParticipants = participants.filter((p) => p.status === "active");
-
-  const activeParticipation = authenticatedUser
-    ? activeParticipants.find(
-      (p) => p.userId === authenticatedUser.userId
-    )
+  const activeParticipation = authenticatedUser?.hasActiveParticipation
+    ? activeParticipants.find((p) => p.userId === authenticatedUser.userId)
     : undefined;
 
   const {
@@ -106,21 +146,18 @@ export function UserParticipationMenu() {
     closeAssume,
     handlePinChange: handleAssumePinChange,
     handleAssumeConfirm,
-  } = useAssumeResponsibility(authenticatedUser?.userId || "", refreshSessionData);
+  } = useAssumeResponsibility(
+    authenticatedUser?.userId || "",
+    refreshSessionData,
+  );
 
-  const hasAnyResponsible = participants.some((p) => p.participationType === "responsible" && p.status === "active");
+  const hasAnyResponsible = participants.some(
+    (p) => p.participationType === "responsible" && p.status === "active",
+  );
   const noOneIsResponsible = !hasAnyResponsible;
 
   const isResponsible =
     activeParticipation?.participationType === "responsible";
-
-  const otherActiveParticipants = activeParticipants.filter(
-    (p) => p.userId !== authenticatedUser?.userId,
-  );
-
-  const selectedParticipant = selectedTransferUser
-    ? participants.find((p) => p.userId === selectedTransferUser.userId)
-    : null;
 
   const getStatusText = () => {
     if (!activeParticipation) return "Sin participación";
@@ -128,13 +165,18 @@ export function UserParticipationMenu() {
     return "Participación activa";
   };
 
-  const getStatusIcon = () => {
-    if (!activeParticipation) return UserX;
-    if (isResponsible) return ShieldCheck;
-    return UserCheck;
+  const getCompactRoleLabel = () => {
+    if (!activeParticipation) return "Sin participación activa";
+    if (isResponsible) return "Responsable";
+    return "Apoyo operativo";
   };
 
-  const StatusIcon = getStatusIcon();
+  const formatCompactFolio = (folio: string | null) => {
+    if (!folio) return null;
+    if (folio.length <= 16) return folio;
+    return `${folio.slice(0, 11)}…${folio.slice(-5)}`;
+  };
+
   const currentUserAvatar = getUserAvatar(authenticatedUser?.userId ?? "");
 
   const [isActivating, setIsActivating] = useState(false);
@@ -145,54 +187,29 @@ export function UserParticipationMenu() {
     setIsActivating(true);
 
     try {
-      const response = await fetch("/api/workstation/activate-participation", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      });
+      const result = await activateParticipation();
 
-      const data = await response.json();
-
-      if (!response.ok || !data.ok) {
-        alert(
-          data.error ??
-          "No se pudo activar la participación.",
-        );
+      if (!result.ok) {
+        alert(result.error ?? "No se pudo activar la participación.");
         return;
       }
 
-      updateAuthenticatedUser({
-        hasActiveParticipation: true,
-      });
-
-      await refreshSessionData();
       setIsOpen(false);
-
     } catch (error) {
-      console.error(
-        "Error activando participación:",
-        error,
-      );
-
+      console.error("Error activando participación:", error);
       alert("No se pudo activar la participación.");
     } finally {
       setIsActivating(false);
     }
-  }, [
-    authenticatedUser,
-    isActivating,
-    updateAuthenticatedUser,
-    refreshSessionData,
-  ]);
+  }, [authenticatedUser, isActivating, activateParticipation]);
 
   const handleLockSession = useCallback(async () => {
     setIsOpen(false);
     setShowEndModal(false);
     closeTransfer();
     try {
-      await fetch("/api/workstation/lock-session", { method: "POST" });
-    } catch { }
+      await fetch("/api/v2/workstation/lock-session", { method: "POST" });
+    } catch {}
     lockSession();
     router.push("/workstation");
   }, [lockSession, router, closeTransfer]);
@@ -204,28 +221,31 @@ export function UserParticipationMenu() {
     },
     [router],
   );
-  ////////////
+
   const handleEndParticipation = useCallback(async () => {
     if (!authenticatedUser) return;
 
     setIsEnding(true);
 
     try {
-      const response = await fetch("/api/workstation/end-participation", {
+      const response = await fetch("/api/v2/workstation/end-participation", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
+        body: JSON.stringify({ memberId: authenticatedUser.userId }),
       });
 
       const result = await response.json();
 
       if (!response.ok || !result.ok) {
-        alert(
-          result.error ?? "No se pudo finalizar la participación.",
-        );
+        alert(result.error ?? "No se pudo finalizar la participación.");
         return;
       }
+
+      updateAuthenticatedUser({
+        hasActiveParticipation: false,
+      });
 
       await refreshSessionData();
 
@@ -236,10 +256,8 @@ export function UserParticipationMenu() {
       );
 
       setIsOpen(false);
-
     } catch (error) {
       console.error("Error finalizando participación:", error);
-
       alert("No se pudo finalizar la participación.");
     } finally {
       setIsEnding(false);
@@ -248,49 +266,8 @@ export function UserParticipationMenu() {
     authenticatedUser,
     addActivityEvent,
     refreshSessionData,
+    updateAuthenticatedUser,
   ]);
-
-  //////////////
-
-  const handleTransferClick = useCallback(
-    (userId: string) => {
-      setShowEndModal(false);
-      openTransfer(userId);
-      setIsOpen(false);
-    },
-    [openTransfer],
-  );
-
-  // Determine header background class based on participation type
-  const getHeaderBgClass = () => {
-    if (!activeParticipation) return "bg-slate-50";
-    if (isResponsible) return "bg-brand-responsible-soft";
-    return "bg-brand-support-soft";
-  };
-
-  const getHeaderBorderClass = () => {
-    if (!activeParticipation) return "border-slate-200";
-    if (isResponsible) return "border-brand-responsible-border";
-    return "border-brand-support-border";
-  };
-
-  const getStatusTextColor = () => {
-    if (!activeParticipation) return "text-slate-600";
-    if (isResponsible) return "text-brand-responsible";
-    return "text-emerald-600";
-  };
-
-  const getStatusIconColor = () => {
-    if (!activeParticipation) return "text-slate-500";
-    if (isResponsible) return "text-brand-responsible";
-    return "text-emerald-500";
-  };
-
-  const getRoleBadgeColor = () => {
-    if (!activeParticipation) return "";
-    if (isResponsible) return "text-brand-responsible";
-    return "text-emerald-600";
-  };
 
   // Only render if authenticated
   if (!authenticatedUser) {
@@ -302,140 +279,282 @@ export function UserParticipationMenu() {
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`inline-flex items-center gap-2 rounded-xl border bg-white px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-primary focus:ring-offset-2 ${activeParticipation ? "border-emerald-200" : "border-slate-200"
-          }`}
+        title={`${authenticatedUser.userName} · ${getStatusText()}`}
+        className="inline-flex h-[46px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700/80 @[1280px]/header:gap-2.5 @[1280px]/header:px-2.5 @[1280px]/header:pr-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         aria-expanded={isOpen}
         aria-haspopup="menu"
       >
-        <UserAvatar
-          name={authenticatedUser.userName}
-          avatar={currentUserAvatar}
-          size="sm"
-          className={
-            activeParticipation
-              ? "ring-2 ring-emerald-100"
-              : "ring-2 ring-brand-primary-soft"
-          }
-        />
-
-        <div
-          className={`flex h-7 w-7 items-center justify-center rounded-full ${activeParticipation
-            ? "bg-emerald-100 text-emerald-700"
-            : "bg-brand-primary-soft text-brand-primary"
+        <div className="relative shrink-0">
+          <UserAvatar
+            name={authenticatedUser.userName}
+            avatar={currentUserAvatar}
+            size="sm"
+            className="ring-2 ring-slate-100 dark:ring-slate-700"
+          />
+          <span
+            className={`absolute -bottom-0.5 -right-0.5 flex h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${
+              shiftIsOpen
+                ? "cc-status-ok-dot"
+                : "bg-slate-400 dark:bg-slate-500"
             }`}
-        >
-          <UserRound className="h-4 w-4" />
+            title={shiftIsOpen ? "Turno abierto" : "Sin turno abierto"}
+          />
         </div>
 
-        <span className="hidden md:inline">{authenticatedUser.userName}</span>
-        {activeParticipation && (
-          <span className="hidden lg:inline-flex items-center gap-1.5">
-            <Circle className="h-2 w-2 fill-emerald-500 text-emerald-500" />
-            <span className="text-emerald-700 font-medium">
-              {getStatusText()}
-            </span>
+        <span className="hidden max-w-[130px] truncate font-semibold text-slate-800 dark:text-slate-100 @[1280px]/header:inline">
+          {authenticatedUser.userName}
+        </span>
+
+        {activeParticipation ? (
+          <span className="cc-status-ok cc-status-ok-text hidden @[1460px]/header:inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold">
+            <span className="cc-status-ok-dot h-1.5 w-1.5 rounded-full" />
+            {getStatusText()}
           </span>
-        )}
-        {!activeParticipation && (
-          <span className="hidden lg:inline text-slate-500">•</span>
-        )}
-        {!activeParticipation && (
-          <span className="hidden lg:inline text-slate-600">
+        ) : (
+          <span className="hidden @[1460px]/header:inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-700/70 dark:text-slate-300">
             {getStatusText()}
           </span>
         )}
-        <ChevronDown className="h-4 w-4 text-slate-400" />
+        <ChevronDown
+          className={`hidden h-3.5 w-3.5 text-slate-400 transition-transform duration-150 @[1280px]/header:inline ${
+            isOpen ? "rotate-180" : ""
+          }`}
+          aria-hidden="true"
+        />
       </button>
 
       {isOpen && (
         <div
-          className={`absolute right-0 top-full mt-2 z-50 w-80 rounded-xl border bg-white shadow-lg ${getHeaderBgClass()} ${getHeaderBorderClass()}`}
+          className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100vh-5rem)] w-[336px] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-800"
           role="menu"
         >
-          {/* Header */}
-          <div className="border-b border-slate-100 px-4 py-3">
+          {/* Cabecera del usuario — limpia y sin repeticiones */}
+          <div className="border-b border-slate-100 px-4 py-3.5 dark:border-slate-800">
             <div className="flex items-center gap-3">
               <UserAvatar
                 name={authenticatedUser.userName}
                 avatar={currentUserAvatar}
                 size="md"
               />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-slate-900 truncate">
-                  {authenticatedUser.userName}
-                </p>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  {activeParticipation ? (
-                    <Circle
-                      className={`h-3 w-3 fill-current ${getStatusIconColor()}`}
-                    />
-                  ) : (
-                    <StatusIcon
-                      className={`h-3.5 w-3.5 ${getStatusIconColor()}`}
-                    />
-                  )}
-                  <p className={`text-xs font-medium ${getStatusTextColor()}`}>
-                    {getStatusText()}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-50">
+                    {authenticatedUser.userName}
                   </p>
+                  <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {authenticatedUser.systemRole === "owner"
+                      ? "Dueño"
+                      : "Cajero"}
+                  </span>
                 </div>
-                {activeParticipation && (
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Iniciada a las {activeParticipation.startedAt}
-                  </p>
-                )}
+                <div className="mt-1 flex items-center gap-1.5 text-xs">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      activeParticipation
+                        ? "cc-status-ok-dot"
+                        : "bg-slate-400 dark:bg-slate-500"
+                    }`}
+                  />
+                  <span
+                    className={
+                      activeParticipation
+                        ? "cc-status-ok-text font-medium"
+                        : "text-slate-500 dark:text-slate-400"
+                    }
+                  >
+                    {getCompactRoleLabel()}
+                  </span>
+                  {activeParticipation && (
+                    <span className="text-slate-400 dark:text-slate-500">
+                      · desde {activeParticipation.startedAt}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
-            {activeParticipation && (
-              <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
-                {isResponsible ? (
-                  <>
-                    <ShieldCheck
-                      className={`h-3.5 w-3.5 ${getRoleBadgeColor()}`}
-                    />
-                    <span className={`font-medium ${getRoleBadgeColor()}`}>
-                      Responsable
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <UserRound
-                      className={`h-3.5 w-3.5 ${getRoleBadgeColor()}`}
-                    />
-                    <span className={`font-medium ${getRoleBadgeColor()}`}>
-                      Apoyo
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
           </div>
 
-          {/* Actions */}
-          <div className="p-2">
+          {/* Bloque de Turno + Acción principal (tarjetas neutras + íconos squircle) */}
+          <div className="space-y-2.5 p-3">
+            {/* Estado del turno */}
+            <div className="cc-panel-inset flex items-center gap-3 rounded-xl p-3">
+              <IconBadge
+                icon={SystemIcons.shiftClock}
+                tone={shiftIsOpen ? "mint" : "neutral"}
+                size="md"
+              />
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-50">
+                    {shiftIsOpen ? "Turno abierto" : "Sin turno abierto"}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      router.push("/shifts");
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-600 transition hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                  >
+                    {shiftIsOpen ? "Ver turno" : "Abrir"}
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {shiftIsOpen
+                    ? (formatCompactFolio(activeShiftFolio) ?? "Turno activo")
+                    : "Inicia un turno para operar"}
+                </p>
+              </div>
+            </div>
+
+            {/* Acción operativa de custodia / participación */}
             {!activeParticipation ? (
-              <button
-                type="button"
-                onClick={handleStartParticipation}
-                disabled={isActivating}
-                className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 transition hover:bg-emerald-100 disabled:opacity-60 disabled:cursor-not-allowed animate-pulse-subtle"
-                role="menuitem"
-              >
-                <UserCheck className="h-4 w-4 text-emerald-600" />
-                {isActivating ? "Activando..." : "Activar participación"}
-              </button>
+              shiftIsOpen ? (
+                <button
+                  type="button"
+                  onClick={handleStartParticipation}
+                  disabled={isActivating}
+                  className="cc-panel-inset flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:border-emerald-400/50 disabled:cursor-not-allowed disabled:opacity-60"
+                  role="menuitem"
+                >
+                  <IconBadge
+                    icon={SystemIcons.userActive}
+                    tone="mint"
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-50">
+                      {isActivating
+                        ? "Activando participación..."
+                        : "Activar participación"}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Únete al turno abierto para operar
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    router.push("/shifts");
+                  }}
+                  className="btn-primary w-full justify-center py-2.5 text-xs"
+                  role="menuitem"
+                >
+                  <SystemIcons.shiftStart className="h-4 w-4" />
+                  Ir a abrir turno
+                </button>
+              )
+            ) : isResponsible ? (
+              otherActiveParticipants.length > 0 ? (
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      openTransfer();
+                    }}
+                    className="cc-panel-inset flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:brightness-98 dark:hover:brightness-110"
+                    role="menuitem"
+                  >
+                    <IconBadge
+                      icon={SystemIcons.custodyShield}
+                      tone="violet"
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-50">
+                        Transferir turno
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Entregar custodia a un compañero activo
+                      </p>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                  </button>
+                  {!isShiftOpen() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeTransfer();
+                        setShowEndModal(true);
+                      }}
+                      className="cc-panel-inset flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:brightness-98 dark:hover:brightness-110"
+                      role="menuitem"
+                    >
+                      <IconBadge
+                        icon={SystemIcons.userEnd}
+                        tone="rose"
+                        size="md"
+                      />
+                      <span className="flex-1 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        Finalizar participación
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="cc-panel-inset space-y-2.5 rounded-xl p-3">
+                  <div className="flex items-start gap-3">
+                    <IconBadge
+                      icon={SystemIcons.warning}
+                      tone="amber"
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-50">
+                        Sin compañeros para transferir
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        Para finalizar tu custodia de caja, realiza el corte del
+                        turno.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      router.push("/cash-closing");
+                    }}
+                    className="btn-primary w-full justify-center py-2 text-xs"
+                  >
+                    <SystemIcons.receipt className="h-3.5 w-3.5" />
+                    Realizar corte de caja
+                  </button>
+                </div>
+              )
             ) : noOneIsResponsible ? (
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     setIsOpen(false);
                     openAssume();
                   }}
-                  className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-brand-primary bg-brand-primary-soft transition hover:bg-brand-primary/20"
+                  className="cc-panel-inset flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:brightness-98 dark:hover:brightness-110"
                   role="menuitem"
                 >
-                  <ShieldCheck className="h-4 w-4" />
-                  Asumir responsabilidad
+                  <IconBadge
+                    icon={SystemIcons.custodyShield}
+                    tone="violet"
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-50">
+                      Asumir responsabilidad
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Tomar custodia del turno actual
+                    </p>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                 </button>
                 <button
                   type="button"
@@ -443,84 +562,76 @@ export function UserParticipationMenu() {
                     closeTransfer();
                     setShowEndModal(true);
                   }}
-                  className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                  className="cc-panel-inset flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:brightness-98 dark:hover:brightness-110"
                   role="menuitem"
                 >
-                  <UserX className="h-4 w-4 text-red-600" />
-                  Finalizar participación
+                  <IconBadge icon={SystemIcons.userEnd} tone="rose" size="md" />
+                  <span className="flex-1 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Finalizar participación
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                 </button>
               </div>
-            ) : canEndOwnParticipation() || (isResponsible && !isShiftOpen()) ? (
+            ) : (
               <button
                 type="button"
                 onClick={() => {
                   closeTransfer();
                   setShowEndModal(true);
                 }}
-                className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                className="cc-panel-inset flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition hover:brightness-98 dark:hover:brightness-110"
                 role="menuitem"
               >
-                <UserX className="h-4 w-4 text-red-600" />
-                Finalizar participación
+                <IconBadge icon={SystemIcons.userEnd} tone="rose" size="md" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-50">
+                    Finalizar participación
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Salir del turno como apoyo
+                  </p>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
               </button>
-            ) : otherActiveParticipants.length > 0 ? (
-              <div className="space-y-1">
-                <p className="px-3 py-1.5 text-xs font-medium text-slate-500">
-                  Transferir responsabilidad a:
-                </p>
-                {otherActiveParticipants.map((participant) => (
-                  <button
-                    key={participant.userId}
-                    type="button"
-                    onClick={() => handleTransferClick(participant.userId)}
-                    className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
-                    role="menuitem"
-                  >
-                    <UserPlus className="h-4 w-4 text-brand-primary" />
-                    {participant.userName}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="px-3 py-2">
-                <p className="text-xs text-slate-600">
-                  Activa a otro usuario antes de transferir la responsabilidad.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsOpen(false);
-                    router.push("/workstation");
-                  }}
-                  className="mt-2 text-xs font-medium text-brand-primary hover:underline"
-                >
-                  Activar usuario
-                </button>
-              </div>
             )}
           </div>
 
-          <div className="border-t border-slate-100 p-2">
+          {/* Cuenta: Mi perfil y Cerrar sesión bien diferenciados con íconos squircle */}
+          <div className="space-y-1 border-t border-slate-100 p-2.5 dark:border-slate-800">
             <button
               type="button"
               onClick={() => handleProfileNavigation("/profile")}
-              className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              className="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/80"
               role="menuitem"
             >
-              <UserRound className="h-4 w-4" />
-              Mi perfil
+              <IconBadge icon={SystemIcons.profile} tone="blue" size="sm" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Mi perfil
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Correo, contraseña y PIN
+                </p>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5" />
             </button>
-          </div>
 
-          <div className="border-t border-slate-100 p-2">
             <button
               type="button"
               onClick={handleLockSession}
-              className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
+              className="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-rose-50/70 dark:hover:bg-rose-500/10"
               role="menuitem"
             >
-              <LogOut className="h-4 w-4" />
-              Cerrar sesión
+              <IconBadge icon={SystemIcons.logout} tone="rose" size="sm" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-slate-900 group-hover:text-rose-700 dark:text-slate-100 dark:group-hover:text-rose-300">
+                  Cerrar sesión
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Bloquear estación de trabajo
+                </p>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5" />
             </button>
           </div>
         </div>
@@ -534,13 +645,17 @@ export function UserParticipationMenu() {
         />
       )}
 
-      {showTransferModal && selectedTransferUser && selectedParticipant && (
+      {showTransferModal && (
         <TransferResponsibilityModal
           isEnding={isTransferEnding}
-          selectedParticipant={selectedParticipant}
-          transferSummary={transferSummary}
+          eligibleUsers={eligibleUsers}
+          selectedParticipant={selectedTransferUser}
           transferPin={transferPin}
           transferError={transferError}
+          endMyParticipation={endMyParticipation}
+          onEndMyParticipationChange={handleEndMyParticipationChange}
+          onSelectUser={selectUser}
+          onClearSelectedUser={clearSelectedUser}
           onClose={closeTransfer}
           onPinChange={handlePinChange}
           onConfirm={handleTransferConfirm}

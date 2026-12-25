@@ -1,3 +1,4 @@
+import type { OtherMovementItem } from "@/lib/api-v2/types";
 import type { AdministrativeMovement } from "@/types/administrativeMovement";
 import type {
   BankAccountBalance,
@@ -72,6 +73,16 @@ export const CASH_CLOSING_CATEGORY_META: Record<
     helperText: "Dinero interno retirado de caja; no es operación de cliente.",
     direction: "out",
   },
+  other_movement_income: {
+    label: "Otros ingresos",
+    helperText: "Ingresos directos registrados en Otros; no generan comisión.",
+    direction: "in",
+  },
+  other_movement_expense: {
+    label: "Otros egresos",
+    helperText: "Egresos directos registrados en Otros; no afectan comisiones.",
+    direction: "out",
+  },
 };
 
 type ShiftOperationStage = {
@@ -127,12 +138,19 @@ function getShiftOperationStages(
   return stages;
 }
 
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 export function buildCashClosingStory({
   shiftId,
   openingBalances,
+  cash,
   banks,
   operations,
   administrativeMovements,
+  otherMovements = [],
+  balancesAreCurrent = false,
 }: {
   shiftId: string;
   openingBalances: Shift["openingBalances"];
@@ -140,10 +158,24 @@ export function buildCashClosingStory({
   banks: BankAccountBalance[];
   operations: Operation[];
   administrativeMovements: AdministrativeMovement[];
+  otherMovements?: OtherMovementItem[];
+  /**
+   * Cuando es true (Núcleo V2), `cash.physicalBalance`, `cash.reservedOperations`
+   * y `banks[i].realBalance` ya reflejan el saldo ACTUAL autorizado en PostgreSQL
+   * (`treasury_resources.current_balance_cents`). En este modo no se vuelven a
+   * sumar/restar las operaciones del turno encima del saldo actual; en cambio, se
+   * usa el saldo actual como esperado y se reconstruye hacia atrás el saldo de
+   * apertura para el desglose y la línea de tiempo.
+   */
+  balancesAreCurrent?: boolean;
 }): CashClosingStory {
   const stages = getShiftOperationStages(shiftId, operations);
   const shiftMovements = administrativeMovements.filter(
     (movement) => movement.shiftId === shiftId,
+  );
+  const shiftOtherMovements = otherMovements.filter(
+    (movement) =>
+      movement.shiftId === shiftId && movement.status !== "reversed",
   );
   const operationMovements = stages.flatMap(({ operation }) =>
     operationToCashMovements(operation),
@@ -166,27 +198,45 @@ export function buildCashClosingStory({
         )
         .filter((movement) => movement.amount !== 0),
     ),
-    ...shiftMovements
-      .filter((movement) => movement.resourceType === "bank")
-      .map(administrativeMovementToBankMovement),
+    ...shiftMovements.flatMap(administrativeMovementToBankMovements),
+    ...shiftOtherMovements.flatMap(otherMovementToBankMovements),
   ];
+  const primaryCashBoxId = cash.id;
   const allMovements = [
     ...operationMovements,
-    ...shiftMovements
-      .filter((movement) => movement.resourceType === "cash")
-      .map(administrativeMovementToCashMovement),
+    ...shiftMovements.flatMap((movement) =>
+      administrativeMovementToCashMovements(movement, primaryCashBoxId),
+    ),
+    ...shiftOtherMovements.flatMap((movement) =>
+      otherMovementToCashMovements(movement, primaryCashBoxId),
+    ),
   ];
-  const totalEntries = sumMovements(allMovements, "in");
-  const totalOutputs = sumMovements(allMovements, "out");
-  const openingBalance = openingBalances.cashPhysical;
-  const expectedCash = openingBalance + totalEntries - totalOutputs;
-  const reservedTotal =
-    openingBalances.cashReserved +
-    stages.reduce((sum, stage) => sum + stage.reservedDelta, 0);
+  const totalEntries = roundMoney(sumMovements(allMovements, "in"));
+  const totalOutputs = roundMoney(sumMovements(allMovements, "out"));
+  const shiftReservedDelta = roundMoney(
+    stages.reduce((sum, stage) => sum + stage.reservedDelta, 0),
+  );
+
+  const expectedCash = balancesAreCurrent
+    ? roundMoney(cash.physicalBalance)
+    : roundMoney(openingBalances.cashPhysical + totalEntries - totalOutputs);
+  const openingBalance = balancesAreCurrent
+    ? roundMoney(expectedCash - totalEntries + totalOutputs)
+    : roundMoney(openingBalances.cashPhysical);
+
+  const reservedTotal = balancesAreCurrent
+    ? roundMoney(
+        cash.reservedOperations.reduce((sum, op) => sum + op.amount, 0),
+      )
+    : roundMoney(openingBalances.cashReserved + shiftReservedDelta);
+  const openingReserved = balancesAreCurrent
+    ? Math.max(0, roundMoney(reservedTotal - shiftReservedDelta))
+    : roundMoney(openingBalances.cashReserved);
+
   const reservedMovements = operations
     .filter(
       (operation) =>
-        operation.shiftId === shiftId &&
+        (balancesAreCurrent || operation.shiftId === shiftId) &&
         operation.type === "retiro" &&
         operation.status === "pendiente",
     )
@@ -202,6 +252,26 @@ export function buildCashClosingStory({
         status: "pending",
       }),
     );
+
+  const bankStories = buildBankStories(
+    banks,
+    bankMovements,
+    openingBalances,
+    balancesAreCurrent,
+  );
+
+  const effectiveOpeningBalances: Shift["openingBalances"] = balancesAreCurrent
+    ? {
+        cashPhysical: openingBalance,
+        cashReserved: openingReserved,
+        banks: bankStories.map((bank) => ({
+          bankId: bank.bankId,
+          bankName: bank.bankName,
+          balance: bank.openingBalance,
+        })),
+      }
+    : openingBalances;
+
   return {
     openingBalance,
     entries: summarizeCategories(allMovements, "in"),
@@ -211,13 +281,15 @@ export function buildCashClosingStory({
     totalOutputs,
     expectedCash,
     reservedCash: { total: reservedTotal, movements: reservedMovements },
-    availableCash: expectedCash - reservedTotal,
-    bankStories: buildBankStories(banks, bankMovements, openingBalances),
+    availableCash: roundMoney(expectedCash - reservedTotal),
+    bankStories,
     timeline: buildFinancialTimeline({
-      openingBalances,
+      openingBalances: effectiveOpeningBalances,
       banks,
       stages,
       administrativeMovements: shiftMovements,
+      otherMovements: shiftOtherMovements,
+      primaryCashBoxId,
     }),
     commissionProfit: buildCommissionProfitSummary(
       stages
@@ -364,49 +436,165 @@ function operationToBankMovements(
   ];
 }
 
-function administrativeMovementToCashMovement(
-  movement: AdministrativeMovement,
-): CashMovement {
-  const isIncome = movement.movementType === "income";
-
-  return {
-    id: movement.id,
-    folio: movement.id,
-    category: isIncome ? "business_fund_income" : "business_fund_withdrawal",
-    direction: isIncome ? "in" : "out",
-    description:
-      movement.explanation ??
-      (isIncome
-        ? "Ingreso interno a fondos del negocio"
-        : "Retiro interno de fondos del negocio"),
-    amount: movement.amountCents / 100,
-    registeredAt: movement.createdAt,
-    registeredBy: movement.createdByUserName,
-    sourceType: "administrative_movement",
-    sourceId: movement.id,
-  };
+function matchesPrimaryCashBox(
+  resourceType: "cash" | "bank" | null | undefined,
+  resourceId: string | null | undefined,
+  primaryCashBoxId?: string,
+): boolean {
+  if (resourceType !== "cash") return false;
+  if (!primaryCashBoxId || !resourceId || resourceId === "cash") return true;
+  return resourceId === primaryCashBoxId;
 }
 
-function administrativeMovementToBankMovement(
+function administrativeMovementToCashMovements(
   movement: AdministrativeMovement,
-): BankClosingMovement {
+  primaryCashBoxId?: string,
+): CashMovement[] {
+  if (movement.v2Category === "transfer_internal") {
+    const items: CashMovement[] = [];
+    if (
+      matchesPrimaryCashBox(
+        movement.originResourceType,
+        movement.originResourceId,
+        primaryCashBoxId,
+      )
+    ) {
+      items.push({
+        id: `${movement.id}-out`,
+        folio: movement.folio ?? movement.id,
+        category: "business_fund_withdrawal",
+        direction: "out",
+        description:
+          movement.explanation ??
+          `Traslado interno hacia ${movement.destinationResourceName ?? "otro recurso"}`,
+        amount: movement.amountCents / 100,
+        registeredAt: movement.createdAt,
+        registeredBy: movement.createdByUserName,
+        sourceType: "administrative_movement",
+        sourceId: movement.id,
+      });
+    }
+    if (
+      matchesPrimaryCashBox(
+        movement.destinationResourceType,
+        movement.destinationResourceId,
+        primaryCashBoxId,
+      )
+    ) {
+      items.push({
+        id: `${movement.id}-in`,
+        folio: movement.folio ?? movement.id,
+        category: "business_fund_income",
+        direction: "in",
+        description:
+          movement.explanation ??
+          `Traslado interno desde ${movement.originResourceName ?? "otro recurso"}`,
+        amount: movement.amountCents / 100,
+        registeredAt: movement.createdAt,
+        registeredBy: movement.createdByUserName,
+        sourceType: "administrative_movement",
+        sourceId: movement.id,
+      });
+    }
+    return items;
+  }
+
+  if (
+    !matchesPrimaryCashBox(
+      movement.resourceType,
+      movement.resourceId,
+      primaryCashBoxId,
+    )
+  ) {
+    return [];
+  }
   const isIncome = movement.movementType === "income";
 
-  return {
-    id: movement.id,
-    folio: movement.id,
-    bankId: movement.resourceId,
-    bankName: movement.resourceName,
-    direction: isIncome ? "in" : "out",
-    description:
-      movement.explanation ??
-      (isIncome ? "Ingreso interno a banco" : "Retiro interno desde banco"),
-    amount: movement.amountCents / 100,
-    registeredAt: movement.createdAt,
-    registeredBy: movement.createdByUserName,
-    sourceType: "administrative_movement",
-    sourceId: movement.id,
-  };
+  return [
+    {
+      id: movement.id,
+      folio: movement.folio ?? movement.id,
+      category: isIncome ? "business_fund_income" : "business_fund_withdrawal",
+      direction: isIncome ? "in" : "out",
+      description:
+        movement.explanation ??
+        (isIncome
+          ? "Ingreso interno a fondos del negocio"
+          : "Retiro interno de fondos del negocio"),
+      amount: movement.amountCents / 100,
+      registeredAt: movement.createdAt,
+      registeredBy: movement.createdByUserName,
+      sourceType: "administrative_movement",
+      sourceId: movement.id,
+    },
+  ];
+}
+
+function administrativeMovementToBankMovements(
+  movement: AdministrativeMovement,
+): BankClosingMovement[] {
+  if (movement.v2Category === "transfer_internal") {
+    const items: BankClosingMovement[] = [];
+    if (movement.originResourceType === "bank" && movement.originResourceId) {
+      items.push({
+        id: `${movement.id}-out`,
+        folio: movement.folio ?? movement.id,
+        bankId: movement.originResourceId,
+        bankName: movement.originResourceName ?? "Banco",
+        direction: "out",
+        description:
+          movement.explanation ??
+          `Traslado interno hacia ${movement.destinationResourceName ?? "otro recurso"}`,
+        amount: movement.amountCents / 100,
+        registeredAt: movement.createdAt,
+        registeredBy: movement.createdByUserName,
+        sourceType: "administrative_movement",
+        sourceId: movement.id,
+      });
+    }
+    if (
+      movement.destinationResourceType === "bank" &&
+      movement.destinationResourceId
+    ) {
+      items.push({
+        id: `${movement.id}-in`,
+        folio: movement.folio ?? movement.id,
+        bankId: movement.destinationResourceId,
+        bankName: movement.destinationResourceName ?? "Banco",
+        direction: "in",
+        description:
+          movement.explanation ??
+          `Traslado interno desde ${movement.originResourceName ?? "otro recurso"}`,
+        amount: movement.amountCents / 100,
+        registeredAt: movement.createdAt,
+        registeredBy: movement.createdByUserName,
+        sourceType: "administrative_movement",
+        sourceId: movement.id,
+      });
+    }
+    return items;
+  }
+
+  if (movement.resourceType !== "bank") return [];
+  const isIncome = movement.movementType === "income";
+
+  return [
+    {
+      id: movement.id,
+      folio: movement.folio ?? movement.id,
+      bankId: movement.resourceId,
+      bankName: movement.resourceName,
+      direction: isIncome ? "in" : "out",
+      description:
+        movement.explanation ??
+        (isIncome ? "Ingreso interno a banco" : "Retiro interno desde banco"),
+      amount: movement.amountCents / 100,
+      registeredAt: movement.createdAt,
+      registeredBy: movement.createdByUserName,
+      sourceType: "administrative_movement",
+      sourceId: movement.id,
+    },
+  ];
 }
 
 function reservedToCashMovement(operation: ReservedOperation): CashMovement {
@@ -429,6 +617,7 @@ function buildBankStories(
   banks: BankAccountBalance[],
   movements: BankClosingMovement[],
   openingBalances: Shift["openingBalances"],
+  balancesAreCurrent = false,
 ): BankClosingStory[] {
   return banks.map((bank) => {
     const bankMovements = movements.filter(
@@ -440,17 +629,27 @@ function buildBankStories(
     const outputs = bankMovements.filter(
       (movement) => movement.direction === "out",
     );
-    const totalEntries = entries.reduce(
-      (sum, movement) => sum + movement.amount,
-      0,
+    const totalEntries = roundMoney(
+      entries.reduce((sum, movement) => sum + movement.amount, 0),
     );
-    const totalOutputs = outputs.reduce(
-      (sum, movement) => sum + movement.amount,
-      0,
+    const totalOutputs = roundMoney(
+      outputs.reduce((sum, movement) => sum + movement.amount, 0),
     );
-    const openingBalance =
-      openingBalances.banks.find((opening) => opening.bankId === bank.id)
-        ?.balance ?? 0;
+
+    const expectedBalance = balancesAreCurrent
+      ? roundMoney(bank.realBalance)
+      : roundMoney(
+          (openingBalances.banks.find((opening) => opening.bankId === bank.id)
+            ?.balance ?? 0) +
+            totalEntries -
+            totalOutputs,
+        );
+    const openingBalance = balancesAreCurrent
+      ? roundMoney(expectedBalance - totalEntries + totalOutputs)
+      : roundMoney(
+          openingBalances.banks.find((opening) => opening.bankId === bank.id)
+            ?.balance ?? 0,
+        );
 
     return {
       bankId: bank.id,
@@ -461,7 +660,7 @@ function buildBankStories(
       outputs,
       totalEntries,
       totalOutputs,
-      expectedBalance: openingBalance + totalEntries - totalOutputs,
+      expectedBalance,
     };
   });
 }
@@ -647,11 +846,15 @@ function buildFinancialTimeline({
   banks,
   stages,
   administrativeMovements,
+  otherMovements = [],
+  primaryCashBoxId,
 }: {
   openingBalances: Shift["openingBalances"];
   banks: BankAccountBalance[];
   stages: ShiftOperationStage[];
   administrativeMovements: AdministrativeMovement[];
+  otherMovements?: OtherMovementItem[];
+  primaryCashBoxId?: string;
 }): FinancialTimeline {
   const rawEvents = [
     ...stages.map((stage) => {
@@ -680,7 +883,12 @@ function buildFinancialTimeline({
       }
       return seed;
     }),
-    ...administrativeMovements.map(administrativeMovementToTimelineSeed),
+    ...administrativeMovements.map((movement) =>
+      administrativeMovementToTimelineSeed(movement, primaryCashBoxId),
+    ),
+    ...otherMovements.map((movement) =>
+      otherMovementToTimelineSeed(movement, primaryCashBoxId),
+    ),
   ]
     .filter((event): event is TimelineSeed => event !== null)
     .sort(
@@ -863,11 +1071,11 @@ function operationToTimelineSeed(
       },
       cashDetail:
         commission > 0
-          ? `Incluye ${formatPlainCurrency(commission)} de comisión que permanecen en Caja física.`
+          ? `Incluye ${formatPlainCurrency(commission)} de comisión que permanecen en Caja 1.`
           : undefined,
       commissionInfo:
         commission > 0
-          ? `${formatPlainCurrency(commission)} quedó en Caja física.`
+          ? `${formatPlainCurrency(commission)} quedó en Caja 1.`
           : undefined,
     };
   }
@@ -886,13 +1094,13 @@ function operationToTimelineSeed(
     operation.withdrawalCommissionMode === "cash"
       ? `Se entregó ${formatPlainCurrency(operation.amount)} y el cliente pagó ${formatPlainCurrency(commission)} en efectivo.`
       : operation.withdrawalCommissionMode === "deducted"
-        ? `El cliente recibe ${formatPlainCurrency(Math.max(0, operation.amount - commission))}; la comisión permanece en Caja física sin sumarse otra vez.`
+        ? `El cliente recibe ${formatPlainCurrency(Math.max(0, operation.amount - commission))}; la comisión permanece en Caja 1 sin sumarse otra vez.`
         : undefined;
   const commissionInfo =
     commission > 0
       ? operation.withdrawalCommissionMode === "deposited"
         ? `${formatPlainCurrency(commission)} quedó en ${bank?.bankName ?? "banco"}.`
-        : `${formatPlainCurrency(commission)} quedó en Caja física.`
+        : `${formatPlainCurrency(commission)} quedó en Caja 1.`
       : undefined;
 
   return {
@@ -928,11 +1136,77 @@ function operationToTimelineSeed(
 
 function administrativeMovementToTimelineSeed(
   movement: AdministrativeMovement,
+  primaryCashBoxId?: string,
 ): TimelineSeed {
-  const isIncome = movement.movementType === "income";
   const amount = movement.amountCents / 100;
+
+  if (movement.v2Category === "transfer_internal") {
+    const bankDeltas: Record<string, number> = {};
+    let cashDelta: number | undefined;
+    if (
+      matchesPrimaryCashBox(
+        movement.originResourceType,
+        movement.originResourceId,
+        primaryCashBoxId,
+      )
+    ) {
+      cashDelta = (cashDelta ?? 0) - amount;
+    } else if (
+      movement.originResourceType === "bank" &&
+      movement.originResourceId
+    ) {
+      bankDeltas[movement.originResourceId] =
+        (bankDeltas[movement.originResourceId] ?? 0) - amount;
+    }
+    if (
+      matchesPrimaryCashBox(
+        movement.destinationResourceType,
+        movement.destinationResourceId,
+        primaryCashBoxId,
+      )
+    ) {
+      cashDelta = (cashDelta ?? 0) + amount;
+    } else if (
+      movement.destinationResourceType === "bank" &&
+      movement.destinationResourceId
+    ) {
+      bankDeltas[movement.destinationResourceId] =
+        (bankDeltas[movement.destinationResourceId] ?? 0) + amount;
+    }
+
+    return {
+      id: movement.id,
+      type: "business_fund_withdrawal",
+      title: "Traslado interno de fondos",
+      badge: "FONDOS DEL NEGOCIO · TRASLADO",
+      occurredAt: movement.createdAt,
+      actor: movement.createdByUserName,
+      description: movement.resourceName,
+      details: [
+        { label: "Origen", value: movement.originResourceName ?? "Origen" },
+        {
+          label: "Destino",
+          value: movement.destinationResourceName ?? "Destino",
+        },
+        { label: "Monto", value: formatPlainCurrency(amount) },
+        { label: "Motivo", value: movement.explanation ?? "Sin explicación." },
+      ],
+      resourceDeltas: {
+        availableCash: cashDelta,
+        banks: bankDeltas,
+      },
+      note: "Traslado interno entre recursos propios; no afecta ganancia.",
+    };
+  }
+
+  const isIncome = movement.movementType === "income";
   const delta = isIncome ? amount : -amount;
-  const isCash = movement.resourceType === "cash";
+  const isPrimaryCash = matchesPrimaryCashBox(
+    movement.resourceType,
+    movement.resourceId,
+    primaryCashBoxId,
+  );
+  const isBank = movement.resourceType === "bank";
 
   return {
     id: movement.id,
@@ -948,10 +1222,182 @@ function administrativeMovementToTimelineSeed(
       { label: "Motivo", value: movement.explanation ?? "Sin explicación." },
     ],
     resourceDeltas: {
-      availableCash: isCash ? delta : undefined,
-      banks: isCash ? {} : { [movement.resourceId]: delta },
+      availableCash: isPrimaryCash ? delta : undefined,
+      banks: isBank ? { [movement.resourceId]: delta } : {},
     },
-    note: "No es ganancia.",
+    note:
+      movement.v2Category === "expense_out"
+        ? "Gasto operativo contabilizado en Ganancias y reportes."
+        : "No es ganancia.",
+  };
+}
+
+function otherMovementToCashMovements(
+  movement: OtherMovementItem,
+  primaryCashBoxId?: string,
+): CashMovement[] {
+  if (movement.status === "reversed") {
+    return [];
+  }
+  if (movement.direction === "bank_in_cash_out") {
+    return [
+      {
+        id: `other-cash-${movement.id}`,
+        folio: movement.folio,
+        category: "other_movement_expense",
+        direction: "out",
+        description: `Cobro tienda en ${movement.resourceName}: ${movement.reason}`,
+        amount: movement.amountPesos,
+        registeredAt: movement.createdAt,
+        registeredBy: movement.createdByName,
+        sourceType: "other_movement",
+        sourceId: movement.id,
+      },
+    ];
+  }
+  if (movement.direction === "bank_out_cash_in") {
+    return [
+      {
+        id: `other-cash-${movement.id}`,
+        folio: movement.folio,
+        category: "other_movement_income",
+        direction: "in",
+        description: `Reposición en caja desde ${movement.resourceName}: ${movement.reason}`,
+        amount: movement.amountPesos,
+        registeredAt: movement.createdAt,
+        registeredBy: movement.createdByName,
+        sourceType: "other_movement",
+        sourceId: movement.id,
+      },
+    ];
+  }
+  if (
+    !matchesPrimaryCashBox(
+      movement.resourceType,
+      movement.resourceId,
+      primaryCashBoxId,
+    )
+  ) {
+    return [];
+  }
+  const isIncome = movement.direction === "income";
+  return [
+    {
+      id: `other-cash-${movement.id}`,
+      folio: movement.folio,
+      category: isIncome ? "other_movement_income" : "other_movement_expense",
+      direction: isIncome ? "in" : "out",
+      description: movement.reason,
+      amount: movement.amountPesos,
+      registeredAt: movement.createdAt,
+      registeredBy: movement.createdByName,
+      sourceType: "other_movement",
+      sourceId: movement.id,
+    },
+  ];
+}
+
+function otherMovementToBankMovements(
+  movement: OtherMovementItem,
+): BankClosingMovement[] {
+  if (movement.resourceType !== "bank" || movement.status === "reversed") {
+    return [];
+  }
+  const isBankIn =
+    movement.direction === "income" ||
+    movement.direction === "bank_in_cash_out";
+  return [
+    {
+      id: `other-bank-${movement.id}`,
+      folio: movement.folio,
+      bankId: movement.resourceId,
+      bankName: movement.resourceName,
+      direction: isBankIn ? "in" : "out",
+      description: movement.reference
+        ? `${movement.reason} (Ref: ${movement.reference})`
+        : movement.reason,
+      amount: movement.amountPesos,
+      registeredAt: movement.createdAt,
+      registeredBy: movement.createdByName,
+      sourceType: "other_movement",
+      sourceId: movement.id,
+    },
+  ];
+}
+
+function otherMovementToTimelineSeed(
+  movement: OtherMovementItem,
+  primaryCashBoxId?: string,
+): TimelineSeed {
+  if (
+    movement.direction === "bank_in_cash_out" ||
+    movement.direction === "bank_out_cash_in"
+  ) {
+    const isBankIn = movement.direction === "bank_in_cash_out";
+    const bankDelta = isBankIn ? movement.amountPesos : -movement.amountPesos;
+    const cashDelta = isBankIn ? -movement.amountPesos : movement.amountPesos;
+    const cashName = movement.counterpartResourceName || "Caja 1";
+
+    return {
+      id: `other-${movement.id}`,
+      type: isBankIn ? "other_movement_income" : "other_movement_expense",
+      title: isBankIn ? "Otro · Cobro tienda" : "Otro · Pago tienda",
+      badge: isBankIn ? "OTROS · COBRO TIENDA" : "OTROS · PAGO TIENDA",
+      occurredAt: movement.createdAt,
+      actor: movement.createdByName,
+      description: movement.reason,
+      details: [
+        {
+          label: "Banco",
+          value: `${movement.resourceName} (${isBankIn ? "+" : "-"}${formatPlainCurrency(movement.amountPesos)})`,
+        },
+        {
+          label: "Contrapartida",
+          value: `${cashName} (${isBankIn ? "-" : "+"}${formatPlainCurrency(movement.amountPesos)})`,
+        },
+        { label: "Motivo", value: movement.reason },
+        ...(movement.reference
+          ? [{ label: "Referencia", value: movement.reference }]
+          : []),
+      ],
+      resourceDeltas: {
+        availableCash: cashDelta,
+        banks: { [movement.resourceId]: bankDelta },
+      },
+      note: "Canje atómico Banco ↔ Caja sin comisión; capital total sin cambio.",
+    };
+  }
+
+  const isIncome = movement.direction === "income";
+  const isPrimaryCash = matchesPrimaryCashBox(
+    movement.resourceType,
+    movement.resourceId,
+    primaryCashBoxId,
+  );
+  const isBank = movement.resourceType === "bank";
+  const delta = isIncome ? movement.amountPesos : -movement.amountPesos;
+
+  return {
+    id: `other-${movement.id}`,
+    type: isIncome ? "other_movement_income" : "other_movement_expense",
+    title: isIncome ? "Otro · Ingreso" : "Otro · Egreso",
+    badge: isIncome ? "OTROS · INGRESO" : "OTROS · EGRESO",
+    occurredAt: movement.createdAt,
+    actor: movement.createdByName,
+    description: movement.reason,
+    details: [
+      { label: "Cuenta", value: movement.resourceName },
+      { label: "Monto", value: formatPlainCurrency(movement.amountPesos) },
+      { label: "Motivo", value: movement.reason },
+      ...(movement.reference
+        ? [{ label: "Referencia", value: movement.reference }]
+        : []),
+    ],
+    resourceDeltas: {
+      availableCash: isPrimaryCash ? delta : undefined,
+      banks: isBank ? { [movement.resourceId]: delta } : {},
+    },
+    note: "Movimiento operativo sin comisión; no afecta ganancias.",
   };
 }
 

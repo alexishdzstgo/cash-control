@@ -1,4 +1,1 @@
-export type FolioStatus =
-  | "empty"
-  | "duplicate"
-  | "available";
+export type FolioStatus = "empty" | "duplicate" | "available";

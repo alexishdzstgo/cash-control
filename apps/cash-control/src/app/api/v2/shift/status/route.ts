@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getAuthenticatedOwner } from "@/lib/api-v2/server/auth";
 import { getV2LocalPool } from "@/lib/api-v2/server/db";
 
 const UUID_REGEX =
@@ -6,14 +7,27 @@ const UUID_REGEX =
 
 export async function GET(request: Request) {
   try {
+    const ownerSession = await getAuthenticatedOwner(request);
+    if (!ownerSession) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "UNAUTHORIZED",
+          message:
+            "No autenticado. Se requiere una sesión válida para consultar el estado del turno.",
+        },
+        { status: 401 },
+      );
+    }
+
     const { searchParams } = new URL(request.url);
-    const businessId = searchParams.get("businessId");
+    const requestedBusinessId = searchParams.get("businessId");
     const workstationId = searchParams.get("workstationId");
     const sessionToken = request.headers.get("x-terminal-session");
 
     if (
-      !businessId ||
-      !UUID_REGEX.test(businessId) ||
+      !requestedBusinessId ||
+      !UUID_REGEX.test(requestedBusinessId) ||
       !workstationId ||
       !UUID_REGEX.test(workstationId)
     ) {
@@ -26,6 +40,19 @@ export async function GET(request: Request) {
         { status: 400 },
       );
     }
+
+    if (requestedBusinessId !== ownerSession.businessId) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "FORBIDDEN",
+          message: "No tienes acceso al estado de turnos de otra empresa.",
+        },
+        { status: 403 },
+      );
+    }
+
+    const businessId = ownerSession.businessId;
 
     const pool = getV2LocalPool();
 

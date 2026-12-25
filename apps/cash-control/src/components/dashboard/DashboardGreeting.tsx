@@ -1,6 +1,7 @@
 "use client";
 
 import { useMockSession } from "@/components/session/MockSessionContext";
+import { PageHeader } from "@/components/shared/PageHeader";
 
 function getFirstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] ?? fullName;
@@ -19,13 +20,10 @@ export function DashboardGreeting() {
     : "";
 
   return (
-    <section>
-      <h1 className="text-3xl font-bold tracking-tight text-slate-950">
-        {greeting}, {firstName}
-      </h1>
-      <p className="mt-2 max-w-2xl text-slate-600">
-        Todo listo para continuar con tu operación.
-      </p>
-    </section>
+    <PageHeader
+      title={`${greeting}, ${firstName}`}
+      description="Todo listo para continuar con tu operación."
+      className="mb-0"
+    />
   );
 }

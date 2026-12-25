@@ -22,7 +22,7 @@ export function UserAvatar({
   className,
 }: UserAvatarProps) {
   const svg = generateAvatarSvg(avatar);
-  const baseClass = `${sizeClasses[size]} flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#EFF6FF] font-bold text-[#2563EB] transition ${className ?? ""}`;
+  const baseClass = `${sizeClasses[size]} flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--icon-badge-blue-bg)] font-bold text-[var(--icon-badge-blue-fg)] transition ${className ?? ""}`;
 
   if (!svg) {
     return (

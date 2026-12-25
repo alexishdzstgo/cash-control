@@ -1063,7 +1063,7 @@ BEGIN
                 USING ERRCODE = 'integrity_constraint_violation';
         END IF;
 
-        SELECT op.type, op.origin, op.status, op.amount_cents, op.commission_cents, op.total_cents, op.source_resource_id, op.destination_resource_id
+        SELECT op.type, op.origin, op.status, op.amount_cents, op.commission_cents, op.total_cents, op.source_resource_id, op.destination_resource_id, op.commission_snapshot
         INTO v_op
         FROM public.operations op
         WHERE op.id = v_journal.source_id AND op.business_id = v_journal.business_id;
@@ -1157,31 +1157,54 @@ BEGIN
                     USING ERRCODE = 'integrity_constraint_violation';
             END IF;
 
-            -- Validar recurso origen (INFLOW de total_cents)
-            IF NOT EXISTS (
-                SELECT 1 FROM public.financial_ledger_entries fl
-                WHERE fl.journal_entry_id = p_journal_id
-                  AND fl.resource_id = v_op.source_resource_id
-                  AND fl.direction = 'INFLOW'
-                  AND fl.amount_cents = v_op.total_cents
-            ) THEN
-                RAISE EXCEPTION 'Violación semántica: La operación de cliente exige INFLOW en el recurso origen % por el total (% céntimos).',
-                    v_op.source_resource_id, v_op.total_cents
-                    USING ERRCODE = 'integrity_constraint_violation';
-            END IF;
+            -- Determinar importes esperados según tipo de operación y modo de comisión
+            DECLARE
+                v_expected_src_cents pg_catalog.int8;
+                v_expected_dst_cents pg_catalog.int8;
+                v_comm_mode pg_catalog.text;
+            BEGIN
+                v_comm_mode := COALESCE(v_op.commission_snapshot->>'commission_mode', 'deposited');
 
-            -- Validar recurso destino (OUTFLOW de amount_cents)
-            IF NOT EXISTS (
-                SELECT 1 FROM public.financial_ledger_entries fl
-                WHERE fl.journal_entry_id = p_journal_id
-                  AND fl.resource_id = v_op.destination_resource_id
-                  AND fl.direction = 'OUTFLOW'
-                  AND fl.amount_cents = v_op.amount_cents
-            ) THEN
-                RAISE EXCEPTION 'Violación semántica: La operación de cliente exige OUTFLOW en el recurso destino % por el principal (% céntimos).',
-                    v_op.destination_resource_id, v_op.amount_cents
-                    USING ERRCODE = 'integrity_constraint_violation';
-            END IF;
+                IF v_op.type = 'withdrawal' AND v_comm_mode IN ('cash', 'deducted') THEN
+                    -- Retiro con comisión pagada en efectivo o descontada del retiro:
+                    -- Banco (origen) recibe amount_cents (el cliente transfiere solo el monto solicitado)
+                    -- Caja (destino) entrega amount_cents - commission_cents (neto entregado en ventanilla)
+                    v_expected_src_cents := v_op.amount_cents;
+                    v_expected_dst_cents := v_op.amount_cents - v_op.commission_cents;
+                ELSE
+                    -- Depósitos y retiros con comisión depositada en banco:
+                    -- Origen recibe total_cents (amount_cents + commission_cents)
+                    -- Destino entrega amount_cents
+                    v_expected_src_cents := v_op.total_cents;
+                    v_expected_dst_cents := v_op.amount_cents;
+                END IF;
+
+                -- Validar recurso origen (INFLOW de v_expected_src_cents)
+                IF NOT EXISTS (
+                    SELECT 1 FROM public.financial_ledger_entries fl
+                    WHERE fl.journal_entry_id = p_journal_id
+                      AND fl.resource_id = v_op.source_resource_id
+                      AND fl.direction = 'INFLOW'
+                      AND fl.amount_cents = v_expected_src_cents
+                ) THEN
+                    RAISE EXCEPTION 'Violación semántica: La operación de cliente exige INFLOW en el recurso origen % por % céntimos.',
+                        v_op.source_resource_id, v_expected_src_cents
+                        USING ERRCODE = 'integrity_constraint_violation';
+                END IF;
+
+                -- Validar recurso destino (OUTFLOW de v_expected_dst_cents)
+                IF NOT EXISTS (
+                    SELECT 1 FROM public.financial_ledger_entries fl
+                    WHERE fl.journal_entry_id = p_journal_id
+                      AND fl.resource_id = v_op.destination_resource_id
+                      AND fl.direction = 'OUTFLOW'
+                      AND fl.amount_cents = v_expected_dst_cents
+                ) THEN
+                    RAISE EXCEPTION 'Violación semántica: La operación de cliente exige OUTFLOW en el recurso destino % por % céntimos.',
+                        v_op.destination_resource_id, v_expected_dst_cents
+                        USING ERRCODE = 'integrity_constraint_violation';
+                END IF;
+            END;
 
             -- Validar comisión económica
             IF v_op.commission_cents > 0 THEN

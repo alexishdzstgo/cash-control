@@ -1,38 +1,75 @@
 "use client";
 
-import {
-  ArrowDown,
-  ArrowUp,
-  Banknote,
-  ChevronRight,
-  ClipboardList,
-  Eye,
-  PiggyBank,
-  Wallet,
-} from "lucide-react";
 import Link from "next/link";
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
+import { useCommissionRules } from "@/components/commissions/CommissionRulesContext";
 import { useMockSession } from "@/components/session/MockSessionContext";
 import { ModalShell } from "@/components/shared/ModalShell";
+import { useNotification } from "@/components/shared/NotificationProvider";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { useShift } from "@/components/shifts/ShiftContext";
+import { IconBadge } from "@/components/system";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Banknote,
+  Building2,
+  CheckCircle2,
+  ClipboardCheck,
+  Loader2,
+  ShieldAlert,
+} from "@/components/system/icons";
+import { useTerminalSession } from "@/features/session/TerminalSessionContext";
+import { v2Client } from "@/lib/api-v2/client";
+import type {
+  BankAuditItem,
+  BankAuditSubItem,
+  BankReconciliationSummary,
+  CashCountItem,
+  MovementVerificationState,
+  PerformCutParams,
+  ShiftBankMovement,
+  ShiftBankMovementsData,
+  TreasuryResourceItem,
+} from "@/lib/api-v2/types";
+import {
+  type BankAuditDraftStore,
+  clearBankAuditDraft,
+  computeBankReconciliationSummary,
+  DISCREPANCY_LABELS,
+  getNormalizedBankOperationType,
+  loadBankAuditDraft,
+  recomputeSummaryObservedBalance,
+  saveBankAuditDraft,
+} from "@/lib/bankReconciliation";
 import { buildCashClosingStory } from "@/lib/cashClosing";
+import {
+  calculateCommission,
+  parseCurrencyToCents,
+  pesosToCents,
+} from "@/lib/commission";
 import { formatCurrency } from "@/lib/formatters";
 import type {
-  BankClosingStory,
   CashClosingStatus,
   CashMovement,
   CashMovementCategory,
-  FinancialTimeline,
-  FinancialTimelineEvent,
-  FinancialTimelineImpact,
 } from "@/types/cash-closing";
+import type { Operation } from "@/types/operation";
 import type { Shift } from "@/types/shift";
-import { CashClosingConfirmation } from "./CashClosingConfirmation";
+
+import {
+  type BankAuditSavePayload,
+  type BankCorrectionInput,
+  BankReconciliationDetailView,
+} from "./BankReconciliationDetailView";
+import { BankReconciliationForm } from "./BankReconciliationForm";
+import { CashClosingConfirmationSection } from "./CashClosingConfirmationSection";
 import { CashClosingResult } from "./CashClosingResult";
-import { CashMovementBreakdown } from "./CashMovementBreakdown";
-import { MovementDetailsModal } from "./MovementDetailsModal";
+import { CashCountForm } from "./CashCountForm";
+import { CommissionProfitCard } from "./historical/CommissionProfitCard";
+import { FinancialTimelineCard } from "./historical/FinancialTimelineSection";
 import { ShiftClosingHeader } from "./ShiftClosingHeader";
 
 type CashClosingPageState = {
@@ -43,6 +80,7 @@ type CashClosingPageState = {
   countedCash: string;
   countedAvailableCash: string;
   countedReservedCash: string;
+  countedCash2: string;
   countedBanks: Record<string, string>;
   observations: string;
   activeDetail: {
@@ -53,12 +91,13 @@ type CashClosingPageState = {
 
 const INITIAL_STATE: CashClosingPageState = {
   status: "pending",
-  isCounting: false,
+  isCounting: true,
   isDone: false,
   closedShift: null,
   countedCash: "",
   countedAvailableCash: "",
   countedReservedCash: "",
+  countedCash2: "",
   countedBanks: {},
   observations: "",
   activeDetail: null,
@@ -67,24 +106,120 @@ const INITIAL_STATE: CashClosingPageState = {
 export function CashClosingPage() {
   const {
     cash,
+    cashReserve,
     banks,
     movements: administrativeMovements,
     operations,
+    otherMovements,
     validateReconciliation,
     reconcileAfterShiftClosing,
+    refreshFinancialData,
   } = useBusinessFunds();
-  const { authenticatedUser } = useMockSession();
-  const { currentShift, canCloseCurrentShift, closeCurrentShift } = useShift();
+  const {
+    authenticatedUser,
+    participants,
+    activateParticipation,
+    refreshSessionData,
+  } = useMockSession();
+  const { rules: commissionRules } = useCommissionRules();
+  const terminalSession = useTerminalSession();
+  const { currentShift, canCloseCurrentShift, refreshShifts } = useShift();
+  const { showSuccess } = useNotification();
   const [closeError, setCloseError] = useState<string | null>(null);
   const [state, setState] = useState<CashClosingPageState>(INITIAL_STATE);
-  const storyRef = useRef<HTMLDivElement>(null);
-  const countRef = useRef<HTMLDivElement>(null);
-  const openingRef = useRef<HTMLDivElement>(null);
-  const entriesRef = useRef<HTMLDivElement>(null);
-  const outputsRef = useRef<HTMLDivElement>(null);
   const isOwner = authenticatedUser?.systemRole === "owner";
+  const submitLockRef = useRef(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const closingShift = currentShift ?? state.closedShift;
+  // Paso activo del flujo guiado (1: Efectivo, 2: Bancos, 3: Resumen y cierre)
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
+
+  // Estados para Subvista de Auditoría Bancaria y respaldo temporal en sessionStorage
+  const [bankSummaries, setBankSummaries] = useState<
+    Record<string, BankReconciliationSummary>
+  >({});
+  const [bankVerifications, setBankVerifications] = useState<
+    Record<string, Record<string, MovementVerificationState>>
+  >({});
+  const [bankMovementsByBank, setBankMovementsByBank] = useState<
+    Record<string, ShiftBankMovement[]>
+  >({});
+  const [activeBankDetail, setActiveBankDetail] =
+    useState<ShiftBankMovementsData | null>(null);
+  const [expandedBankId, setExpandedBankId] = useState<string | null>(null);
+  const [isLoadingBankDetail, setIsLoadingBankDetail] = useState(false);
+  const latestBankRequestIdRef = useRef<string | null>(null);
+  const hydratedShiftIdRef = useRef<string | null>(null);
+  const pageTopRef = useRef<HTMLDivElement>(null);
+
+  const scrollToTop = useCallback(() => {
+    if (pageTopRef.current) {
+      pageTopRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, []);
+
+  const activeResponsibleParticipant = useMemo(
+    () =>
+      participants.find(
+        (p) => p.status === "active" && p.participationType === "responsible",
+      ) ?? null,
+    [participants],
+  );
+
+  // AISLAMIENTO V2: Priorizar la sesión operativa local V2 del turno abierto
+  // para evitar la fuga o mezcla de datos con turnos remotos de Supabase Cloud.
+  const effectiveShift = useMemo(() => {
+    if (terminalSession.hasOpenShift && terminalSession.shiftId) {
+      return {
+        id: terminalSession.shiftId,
+        folio: terminalSession.shiftFolio || "TURNO-ACTIVO",
+        status: "open" as const,
+        openedAt: terminalSession.shiftOpenedAt || new Date().toISOString(),
+        responsibleUserId:
+          activeResponsibleParticipant?.userId ||
+          terminalSession.operatorMemberId ||
+          "operador",
+        responsibleUserName:
+          activeResponsibleParticipant?.userName ||
+          terminalSession.operatorName ||
+          "Operador en turno",
+        openingBalances: {
+          cashPhysical: cash.physicalBalance || 0,
+          cashReserved: 0,
+          banks: banks.map((b) => ({
+            bankId: b.id,
+            bankName: b.bankName,
+            balance: b.realBalance || 0,
+          })),
+        },
+      };
+    }
+    return state.closedShift ?? currentShift;
+  }, [
+    terminalSession.hasOpenShift,
+    terminalSession.shiftId,
+    terminalSession.shiftFolio,
+    terminalSession.shiftOpenedAt,
+    terminalSession.operatorMemberId,
+    terminalSession.operatorName,
+    activeResponsibleParticipant?.userId,
+    activeResponsibleParticipant?.userName,
+    cash.physicalBalance,
+    banks,
+    state.closedShift,
+    currentShift,
+  ]);
+
+  const closingShift = effectiveShift;
+  const isV2CurrentBalanceSource = Boolean(
+    terminalSession.hasOpenShift &&
+    terminalSession.shiftId &&
+    closingShift?.id === terminalSession.shiftId,
+  );
   const story = useMemo(
     () =>
       closingShift
@@ -95,10 +230,198 @@ export function CashClosingPage() {
           banks,
           operations,
           administrativeMovements,
+          otherMovements,
+          balancesAreCurrent: isV2CurrentBalanceSource,
         })
         : null,
-    [cash, banks, operations, administrativeMovements, closingShift],
+    [
+      cash,
+      banks,
+      operations,
+      administrativeMovements,
+      otherMovements,
+      closingShift,
+      isV2CurrentBalanceSource,
+    ],
   );
+
+  const expectedReservedCashTotal = story?.reservedCash.total;
+  const expectedCash2Balance = cashReserve.balance;
+
+  // Hidratación única del borrador temporal desde sessionStorage al abrir el turno
+  useEffect(() => {
+    const shiftId = closingShift?.id;
+    if (!shiftId || hydratedShiftIdRef.current === shiftId) return;
+    hydratedShiftIdRef.current = shiftId;
+
+    const shouldPrefillZeroReserved = expectedReservedCashTotal === 0;
+    const shouldPrefillZeroCash2 = expectedCash2Balance === 0;
+    const draft = loadBankAuditDraft(shiftId);
+    if (!draft) {
+      if (shouldPrefillZeroReserved || shouldPrefillZeroCash2) {
+        setState((s) => ({
+          ...s,
+          countedReservedCash:
+            shouldPrefillZeroReserved && s.countedReservedCash === ""
+              ? "0.00"
+              : s.countedReservedCash,
+          countedCash2:
+            shouldPrefillZeroCash2 && s.countedCash2 === ""
+              ? "0.00"
+              : s.countedCash2,
+        }));
+      }
+      return;
+    }
+
+    setState((s) => ({
+      ...s,
+      countedAvailableCash:
+        draft.countedAvailableCash !== ""
+          ? draft.countedAvailableCash
+          : s.countedAvailableCash,
+      countedReservedCash:
+        draft.countedReservedCash !== ""
+          ? draft.countedReservedCash
+          : shouldPrefillZeroReserved && s.countedReservedCash === ""
+            ? "0.00"
+            : s.countedReservedCash,
+      countedCash2:
+        draft.countedCash2 && draft.countedCash2 !== ""
+          ? draft.countedCash2
+          : shouldPrefillZeroCash2 && s.countedCash2 === ""
+            ? "0.00"
+            : s.countedCash2,
+      countedBanks:
+        Object.keys(draft.countedBanks).length > 0
+          ? { ...s.countedBanks, ...draft.countedBanks }
+          : s.countedBanks,
+      observations:
+        draft.observations !== "" ? draft.observations : s.observations,
+    }));
+    setBankVerifications(draft.verificationsByBank);
+    setBankSummaries(draft.summariesByBank);
+
+    if (draft.activeAuditBankId) {
+      const targetBankId = draft.activeAuditBankId;
+      latestBankRequestIdRef.current = targetBankId;
+      setExpandedBankId(targetBankId);
+      setIsLoadingBankDetail(true);
+      void v2Client
+        .getShiftBankMovements(shiftId, targetBankId)
+        .then((res) => {
+          if (latestBankRequestIdRef.current !== targetBankId) return;
+          if (res.ok && res.data) {
+            setActiveBankDetail(res.data);
+            setBankMovementsByBank((prev) => ({
+              ...prev,
+              [targetBankId]: res.data.movements,
+            }));
+            setActiveStep(2);
+          }
+        })
+        .finally(() => {
+          if (latestBankRequestIdRef.current === targetBankId) {
+            setIsLoadingBankDetail(false);
+          }
+        });
+    }
+  }, [closingShift?.id, expectedReservedCashTotal, expectedCash2Balance]);
+
+  function persistDraftPatch(patch: Partial<BankAuditDraftStore>) {
+    const shiftId = closingShift?.id;
+    if (!shiftId) return;
+    const prev = loadBankAuditDraft(shiftId);
+    saveBankAuditDraft(shiftId, {
+      countedAvailableCash:
+        patch.countedAvailableCash ??
+        prev?.countedAvailableCash ??
+        state.countedAvailableCash,
+      countedReservedCash:
+        patch.countedReservedCash ??
+        prev?.countedReservedCash ??
+        state.countedReservedCash,
+      countedCash2:
+        patch.countedCash2 ?? prev?.countedCash2 ?? state.countedCash2,
+      countedBanks:
+        patch.countedBanks ?? prev?.countedBanks ?? state.countedBanks,
+      observations:
+        patch.observations ?? prev?.observations ?? state.observations,
+      verificationsByBank:
+        patch.verificationsByBank ??
+        prev?.verificationsByBank ??
+        bankVerifications,
+      unregisteredByBank: patch.unregisteredByBank ?? {},
+      summariesByBank:
+        patch.summariesByBank ?? prev?.summariesByBank ?? bankSummaries,
+      activeAuditBankId:
+        patch.activeAuditBankId !== undefined
+          ? patch.activeAuditBankId
+          : (prev?.activeAuditBankId ?? expandedBankId),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  const isShiftResponsible = useMemo(() => {
+    if (!authenticatedUser?.userId) return false;
+    return participants.some(
+      (p) =>
+        p.userId === authenticatedUser.userId &&
+        p.status === "active" &&
+        p.participationType === "responsible",
+    );
+  }, [authenticatedUser?.userId, participants]);
+
+  const hasActiveParticipation = useMemo(() => {
+    if (!authenticatedUser?.userId) return false;
+    const active = participants.some(
+      (p) => p.userId === authenticatedUser.userId && p.status === "active",
+    );
+    return Boolean(active || authenticatedUser.hasActiveParticipation);
+  }, [authenticatedUser, participants]);
+
+  // Regla 16.4: Solo el responsable del turno o el dueño pueden confirmar el corte.
+  // Un participante de apoyo ve la pantalla en modo solo lectura con aviso claro.
+  const isReadOnlySupport = Boolean(
+    hasActiveParticipation && !isShiftResponsible && !isOwner,
+  );
+
+  const canClose = Boolean(
+    !isReadOnlySupport &&
+    (canCloseCurrentShift() ||
+      (terminalSession.hasOpenShift && (isShiftResponsible || isOwner))),
+  );
+
+  const [isActivatingParticipation, setIsActivatingParticipation] =
+    useState(false);
+
+  const handleActivateParticipationInClosing = useCallback(async () => {
+    if (isActivatingParticipation) return;
+    setIsActivatingParticipation(true);
+    setCloseError(null);
+    try {
+      const res = await activateParticipation();
+      if (!res.ok) {
+        setCloseError(res.error ?? "No se pudo activar la participación.");
+      }
+    } finally {
+      setIsActivatingParticipation(false);
+    }
+  }, [activateParticipation, isActivatingParticipation]);
+
+  if (terminalSession.isLoading && !closingShift) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Corte de caja"
+          description="Cargando información del turno abierto y saldos..."
+        />
+        <div className="cc-surface-card p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+          Cargando información del turno actual...
+        </div>
+      </div>
+    );
+  }
 
   if (!closingShift || !story) {
     return (
@@ -118,1452 +441,1407 @@ export function CashClosingPage() {
       </div>
     );
   }
-  const canClose = canCloseCurrentShift();
 
+  // Conteo de efectivo numérico (Caja 1: disponible + apartados; Caja 2: colchón)
+  const hasExpectedReserved = story.reservedCash.total > 0;
+  const hasExpectedCash2 = expectedCash2Balance > 0;
   const countedAvailableNumeric =
     state.countedAvailableCash === ""
       ? NaN
       : Number(state.countedAvailableCash);
+  const effectiveReservedStr =
+    state.countedReservedCash !== ""
+      ? state.countedReservedCash
+      : hasExpectedReserved
+        ? ""
+        : "0";
   const countedReservedNumeric =
-    state.countedReservedCash === "" ? NaN : Number(state.countedReservedCash);
-  const countedNumeric =
-    Number.isNaN(countedAvailableNumeric) ||
-      Number.isNaN(countedReservedNumeric)
-      ? NaN
-      : countedAvailableNumeric + countedReservedNumeric;
-  const hasCountedValue =
+    effectiveReservedStr === "" ? NaN : Number(effectiveReservedStr);
+  const effectiveCash2Str =
+    state.countedCash2 !== ""
+      ? state.countedCash2
+      : hasExpectedCash2
+        ? ""
+        : "0";
+  const countedCash2Numeric =
+    effectiveCash2Str === "" ? NaN : Number(effectiveCash2Str);
+
+  const hasCash1Values =
     state.countedAvailableCash !== "" &&
-    state.countedReservedCash !== "" &&
-    Number.isFinite(countedAvailableNumeric) &&
-    countedAvailableNumeric >= 0 &&
-    Number.isFinite(countedReservedNumeric) &&
-    countedReservedNumeric >= 0;
-  const difference = hasCountedValue
-    ? countedNumeric - story.expectedCash
+    !Number.isNaN(countedAvailableNumeric) &&
+    effectiveReservedStr !== "" &&
+    !Number.isNaN(countedReservedNumeric);
+  const hasCash2Value =
+    effectiveCash2Str !== "" && !Number.isNaN(countedCash2Numeric);
+  const hasCountedCashValues = hasCash1Values && hasCash2Value;
+
+  const totalCountedCashNumeric = hasCash1Values
+    ? countedAvailableNumeric + countedReservedNumeric
     : NaN;
-  const availableDifference =
-    state.countedAvailableCash !== "" && !Number.isNaN(countedAvailableNumeric)
-      ? countedAvailableNumeric - story.availableCash
-      : NaN;
-  const reservedDifference =
-    state.countedReservedCash !== "" && !Number.isNaN(countedReservedNumeric)
-      ? countedReservedNumeric - story.reservedCash.total
-      : NaN;
+
+  const cashDifference = hasCash1Values
+    ? totalCountedCashNumeric - story.expectedCash
+    : NaN;
+  const cash2Difference = hasCash2Value
+    ? countedCash2Numeric - expectedCash2Balance
+    : NaN;
+
+  // Bancos
   const bankDifferences = story.bankStories.map((bank) => {
-    const countedValue = state.countedBanks[bank.bankId] ?? "";
-    const counted = countedValue === "" ? NaN : Number(countedValue);
+    const countedVal = state.countedBanks[bank.bankId] ?? "";
+    const counted = countedVal === "" ? NaN : Number(countedVal);
     return {
       bankId: bank.bankId,
-      countedValue,
-      counted,
-      difference: Number.isNaN(counted) ? NaN : counted - bank.expectedBalance,
+      bankName: bank.bankName,
+      accountName: bank.accountName,
+      expectedBalance: bank.expectedBalance,
+      countedBalance: Number.isNaN(counted) ? null : counted,
+      difference: Number.isNaN(counted) ? null : counted - bank.expectedBalance,
+      isPending: countedVal === "" || Number.isNaN(counted),
     };
   });
-  const hasAllBankValues = bankDifferences.every(
-    (bank) =>
-      bank.countedValue !== "" &&
-      Number.isFinite(bank.counted) &&
-      bank.counted >= 0,
+
+  const capturedBanksCount = bankDifferences.filter((b) => !b.isPending).length;
+  const hasAllBankValues = bankDifferences.every((b) => !b.isPending);
+  const hasBankDifference = bankDifferences.some(
+    (b) => b.difference !== null && Math.round(b.difference * 100) !== 0,
   );
-  function handleStartCount() {
-    if (!canCloseCurrentShift() || state.isDone) return;
-    setCloseError(null);
-    setState((current) => ({
-      ...current,
-      isCounting: true,
-      status: "in_progress",
-    }));
+  const hasCash1Difference =
+    !Number.isNaN(cashDifference) && Math.round(cashDifference * 100) !== 0;
+  const hasCash2Difference =
+    !Number.isNaN(cash2Difference) && Math.round(cash2Difference * 100) !== 0;
+  const hasCashDifference = hasCash1Difference || hasCash2Difference;
 
-    window.setTimeout(() => {
-      countRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
+  // Estado global de conciliación
+  const hasAnyDifference = hasCashDifference || hasBankDifference;
+
+  const isReconciliationPending = !hasCountedCashValues || !hasAllBankValues;
+
+  const globalReconciliationStatus: "pending" | "balanced" | "has_differences" =
+    isReconciliationPending
+      ? "pending"
+      : hasAnyDifference
+        ? "has_differences"
+        : "balanced";
+
+  const missingItems: Array<{ label: string; step: 1 | 2 | 3 }> = [];
+  if (!hasCountedCashValues) {
+    missingItems.push({
+      label: !hasCash1Values
+        ? hasExpectedReserved
+          ? "Capturar el efectivo de Caja 1 (charola y sobres apartados)."
+          : "Capturar el efectivo físico contado en Caja 1."
+        : "Capturar el efectivo físico contado en Caja 2.",
+      step: 1,
+    });
+  }
+  for (const bankDiff of bankDifferences) {
+    if (bankDiff.isPending) {
+      missingItems.push({
+        label: `Capturar el saldo real en app bancaria de ${bankDiff.bankName}.`,
+        step: 2,
       });
-    }, 50);
+    }
   }
-
-  function handleBackToReview() {
-    storyRef.current?.scrollIntoView({
-      behavior: "smooth",
-      block: "start",
+  if (hasAnyDifference && !state.observations.trim()) {
+    missingItems.push({
+      label:
+        "Escribir una observación explicando el motivo de las diferencias.",
+      step: 3,
     });
   }
 
-  function _scrollToSection(ref: RefObject<HTMLDivElement | null>) {
-    ref.current?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
-  }
+  // Despliegue / retracción en línea (acordeón) de la auditoría debajo de la fila del banco
+  async function handleOpenBankReconciliation(bankId: string) {
+    if (!closingShift) return;
 
-  async function handleConfirm(observations: string) {
-    if (!canCloseCurrentShift() || state.isDone || !state.isCounting) return;
-    if (!story || !closingShift) return;
-
-    if (!hasCountedValue || !hasAllBankValues) {
-      setCloseError("Por favor, ingresa el conteo para todos los fondos (efectivo y todos los bancos).");
-      window.scrollTo({ top: 0, behavior: "smooth" });
+    // Si el mismo banco ya está desplegado, retraerlo
+    if (expandedBankId === bankId) {
+      latestBankRequestIdRef.current = null;
+      setExpandedBankId(null);
+      setActiveBankDetail(null);
+      setIsLoadingBankDetail(false);
+      persistDraftPatch({ activeAuditBankId: null });
       return;
     }
 
-    const hasAnyDifference =
-      Math.round(availableDifference * 100) !== 0 ||
-      Math.round(reservedDifference * 100) !== 0 ||
-      bankDifferences.some((bank) => Math.round(bank.difference * 100) !== 0);
-    if (hasAnyDifference && !observations.trim()) {
+    latestBankRequestIdRef.current = bankId;
+    setExpandedBankId(bankId);
+    setActiveBankDetail(null);
+    setIsLoadingBankDetail(true);
+    setCloseError(null);
+
+    try {
+      const res = await v2Client.getShiftBankMovements(closingShift.id, bankId);
+      if (latestBankRequestIdRef.current !== bankId) return;
+
+      if (res.ok && res.data) {
+        setActiveBankDetail(res.data);
+        setBankMovementsByBank((prev) => ({
+          ...prev,
+          [bankId]: res.data.movements,
+        }));
+        setActiveStep(2);
+        persistDraftPatch({ activeAuditBankId: bankId });
+      } else {
+        setExpandedBankId(null);
+        setActiveBankDetail(null);
+        setCloseError(
+          !res.ok && res.message
+            ? `No se pudieron cargar los movimientos bancarios: ${res.message}`
+            : "No se pudieron cargar los movimientos bancarios del turno.",
+        );
+      }
+    } catch (err) {
+      if (latestBankRequestIdRef.current !== bankId) return;
+      console.error("Error al obtener movimientos bancarios:", err);
+      setExpandedBankId(null);
       setCloseError(
-        "Agrega una observación para explicar las diferencias antes de cerrar.",
+        "No se pudieron cargar los movimientos del banco seleccionado.",
       );
-      return;
+    } finally {
+      if (latestBankRequestIdRef.current === bankId) {
+        setIsLoadingBankDetail(false);
+      }
     }
+  }
+
+  // Sincronización continua del borrador de auditoría hacia React y sessionStorage
+  function syncBankAuditDraft(
+    result: BankAuditSavePayload,
+    activeAuditBankId?: string | null,
+  ) {
+    const { observedBalance, verifications, summary } = result;
+    const bId = summary.bankId;
+
+    const nextCountedBanks = { ...state.countedBanks, [bId]: observedBalance };
+    const nextVerifs = { ...bankVerifications, [bId]: verifications };
+    const nextSummaries = { ...bankSummaries, [bId]: summary };
+
+    setState((s) => ({
+      ...s,
+      countedBanks: { ...s.countedBanks, [bId]: observedBalance },
+    }));
+    setBankVerifications(nextVerifs);
+    setBankSummaries(nextSummaries);
+
+    persistDraftPatch({
+      countedBanks: nextCountedBanks,
+      verificationsByBank: nextVerifs,
+      unregisteredByBank: {},
+      summariesByBank: nextSummaries,
+      ...(activeAuditBankId !== undefined ? { activeAuditBankId } : {}),
+    });
+  }
+
+  function handleBackFromAuditSubview(finalDraft: BankAuditSavePayload) {
+    syncBankAuditDraft(finalDraft, null);
+    latestBankRequestIdRef.current = null;
+    setExpandedBankId(null);
+    setActiveBankDetail(null);
+    setIsLoadingBankDetail(false);
+  }
+
+  async function handleSwitchBankInSubview(
+    newBankId: string,
+    currentDraft: BankAuditSavePayload,
+  ) {
+    syncBankAuditDraft(currentDraft, newBankId);
+    await handleOpenBankReconciliation(newBankId);
+  }
+
+  async function handleCorrectBankOperation(
+    operation: Operation,
+    input: BankCorrectionInput,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!closingShift) {
+      return {
+        ok: false,
+        error: "No hay un turno activo para corregir esta operación.",
+      };
+    }
+
+    const UUID_REGEX =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (!operation.id || !UUID_REGEX.test(operation.id)) {
+      return {
+        ok: false,
+        error: "El identificador de la operación original no es válido.",
+      };
+    }
+
+    // 1. Resolver identificadores de sesión operativa y terminal
+    let bId = terminalSession.businessId;
+    let wId = terminalSession.workstationId;
+    let token = terminalSession.sessionToken;
+    let opMemberId = terminalSession.operatorMemberId;
+
+    if (typeof window !== "undefined") {
+      const raw = sessionStorage.getItem("cash_control_v2_terminal_session");
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed.token) token = parsed.token;
+          if (parsed.workstationId) wId = parsed.workstationId;
+          if (parsed.operatorMemberId) opMemberId = parsed.operatorMemberId;
+        } catch { }
+      }
+    }
+
+    if (!bId || !wId) {
+      const ownerRes = await v2Client.getOwnerSession();
+      if (ownerRes.ok && ownerRes.data) {
+        if (!bId) bId = ownerRes.data.businessId;
+        if (!wId && ownerRes.data.defaultWorkstation) {
+          wId = ownerRes.data.defaultWorkstation.id;
+        }
+      }
+    }
+
+    if (!bId || !wId) {
+      return {
+        ok: false,
+        error:
+          "No se pudo identificar la empresa o estación de trabajo activa.",
+      };
+    }
+
+    // 2. Resolver caja física y banco de reemplazo en tesorería V2
+    let treasuryResources: TreasuryResourceItem[] = [];
+    let cashBoxId = cash.id;
+    let bankResourceId = input.bankResourceId;
+
+    if (!UUID_REGEX.test(cashBoxId) || !UUID_REGEX.test(bankResourceId)) {
+      const treasuryRes = await v2Client.getTreasuryResources();
+      if (treasuryRes.ok && treasuryRes.data) {
+        treasuryResources = treasuryRes.data;
+      }
+      if (!UUID_REGEX.test(cashBoxId)) {
+        const cashBox =
+          treasuryResources.find(
+            (r) => r.type === "cash_box" && r.code !== "CASH-RESERVE",
+          ) ?? treasuryResources.find((r) => r.type === "cash_box");
+        if (cashBox) cashBoxId = cashBox.id;
+      }
+      if (!UUID_REGEX.test(bankResourceId)) {
+        const matchedBank = treasuryResources.find(
+          (r) =>
+            r.type === "bank_account" &&
+            (r.id === input.bankResourceId ||
+              r.name.toLowerCase() === input.bankResourceId.toLowerCase() ||
+              r.code.toLowerCase() === input.bankResourceId.toLowerCase()),
+        );
+        if (matchedBank) bankResourceId = matchedBank.id;
+      }
+    }
+
+    if (!UUID_REGEX.test(cashBoxId)) {
+      return {
+        ok: false,
+        error: "No se encontró el recurso de caja física en el sistema.",
+      };
+    }
+    if (!UUID_REGEX.test(bankResourceId)) {
+      return {
+        ok: false,
+        error: "El banco seleccionado no corresponde a un recurso válido.",
+      };
+    }
+
+    // 3. Calcular monto y comisión de reemplazo según tipo de operación
+    const replacementAmountCents = pesosToCents(input.amount);
+    const commissionCalc = calculateCommission({
+      amountCents: replacementAmountCents,
+      operationType: operation.type,
+      rules: commissionRules,
+      effectiveAt: operation.createdAt,
+    });
+    const replacementCommissionOverrideCents = commissionCalc
+      ? commissionCalc.commissionAmountCents
+      : null;
+
+    const isDeposit = operation.type === "deposito";
+    const replacementSourceResourceId = isDeposit ? cashBoxId : bankResourceId;
+    const replacementDestinationResourceId = isDeposit
+      ? bankResourceId
+      : cashBoxId;
+
+    const reasonText =
+      input.reason === "Otro" && input.reasonDetails?.trim()
+        ? `${input.reason}: ${input.reasonDetails.trim()}`
+        : input.reason.trim();
+
+    const replacementSenderName = operation.senderName?.trim() || "Cliente";
+    const replacementReceiverName =
+      input.receiverName?.trim() ||
+      operation.receiverName?.trim() ||
+      "Beneficiario";
+    const replacementCustomerAccountRef =
+      isDeposit && input.destinationAccountLast4
+        ? input.destinationAccountLast4
+        : null;
+    const replacementBankFolio =
+      !isDeposit && input.bankFolio
+        ? input.bankFolio
+        : operation.bankFolio || null;
+
+    // 4. Invocar RPC V2 canónica de corrección
+    const idempotencyKey = `corr-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    const correctionRes = await v2Client.correctOperation({
+      businessId: bId,
+      workstationId: wId,
+      idempotencyKey,
+      originalOperationId: operation.id,
+      reason: reasonText,
+      replacementAmountCents,
+      replacementSourceResourceId,
+      replacementDestinationResourceId,
+      replacementSenderName,
+      replacementReceiverName,
+      sessionToken: token || null,
+      operatorMemberId: opMemberId || null,
+      replacementCustomerAccountRef,
+      replacementBankFolio,
+      replacementCommissionOverrideCents,
+    });
+
+    if (!correctionRes.ok) {
+      return {
+        ok: false,
+        error:
+          correctionRes.message ||
+          `No se pudo corregir la operación (${correctionRes.code || "ERROR"}).`,
+      };
+    }
+
+    // 5. Refrescar tesorería global y recargar los movimientos del banco activo
+    await refreshFinancialData();
+
+    if (activeBankDetail) {
+      const bankIdToReload = activeBankDetail.bank.id;
+      const refreshedRes = await v2Client.getShiftBankMovements(
+        closingShift.id,
+        bankIdToReload,
+      );
+      if (refreshedRes.ok && refreshedRes.data) {
+        setActiveBankDetail(refreshedRes.data);
+        setBankMovementsByBank((prev) => ({
+          ...prev,
+          [bankIdToReload]: refreshedRes.data.movements,
+        }));
+        const existingVerifs = bankVerifications[bankIdToReload] ?? {};
+        const updatedSummary = computeBankReconciliationSummary({
+          bankId: bankIdToReload,
+          movements: refreshedRes.data.movements,
+          verifications: existingVerifs,
+          unregisteredMovements: [],
+          observedBalanceStr: state.countedBanks[bankIdToReload] ?? "",
+          expectedBalancePesos: refreshedRes.data.bank.currentBalancePesos,
+        });
+        const nextSummaries = {
+          ...bankSummaries,
+          [bankIdToReload]: updatedSummary,
+        };
+        setBankSummaries(nextSummaries);
+        persistDraftPatch({ summariesByBank: nextSummaries });
+      }
+    }
+
+    return { ok: true };
+  }
+
+  async function handleConfirm(observations: string): Promise<boolean> {
+    if (state.isDone) return true;
+    if (submitLockRef.current || isSubmitting) return false;
+
+    const failWith = (message: string): false => {
+      setCloseError(message);
+      scrollToTop();
+      return false;
+    };
+
+    if (isReadOnlySupport) {
+      return failWith(
+        `Tu participación actual es de apoyo (solo lectura). Solo el responsable actual del turno (${closingShift?.responsibleUserName || "Responsable del turno"}) o el Dueño pueden confirmar y cerrar el corte.`,
+      );
+    }
+
+    if (!canClose) {
+      return failWith(
+        "No tienes permisos activos para cerrar este turno. Verifica que seas el responsable actual del turno o un Dueño con sesión vigente.",
+      );
+    }
+
+    if (!story || !closingShift) {
+      return failWith(
+        "No se encontró un turno abierto cargado en pantalla para procesar el corte. Recarga la página e inténtalo de nuevo.",
+      );
+    }
+
+    if (!hasActiveParticipation) {
+      return failWith(
+        "No se puede cerrar el corte porque tu usuario no tiene participación activa en el turno actual. Activa tu participación primero.",
+      );
+    }
+
+    if (!hasCountedCashValues || !hasAllBankValues) {
+      const missingDetails: string[] = [];
+      if (!hasCountedCashValues) {
+        missingDetails.push("conteo de efectivo físico en caja");
+      }
+      const missingBanks = bankDifferences
+        .filter((b) => b.isPending)
+        .map((b) => b.bankName);
+      if (missingBanks.length > 0) {
+        missingDetails.push(`saldo real de ${missingBanks.join(", ")}`);
+      }
+      return failWith(
+        `Faltan datos obligatorios antes de cerrar el corte: ${missingDetails.join(" y ")}.`,
+      );
+    }
+
+    if (hasAnyDifference && !observations.trim()) {
+      return failWith(
+        "Se detectaron diferencias entre el saldo en sistema y el conteo real. Es obligatorio escribir una observación explicando el motivo antes de cerrar el corte.",
+      );
+    }
+
     const reconciliation = {
-      countedCashPhysical: countedNumeric,
+      countedCashPhysical: totalCountedCashNumeric,
       banks: story.bankStories.map((bank) => ({
         bankId: bank.bankId,
-        countedBalance: Number(state.countedBanks[bank.bankId]),
+        countedBalance: Number(state.countedBanks[bank.bankId] || 0),
       })),
     };
+
     const validationError = validateReconciliation(reconciliation);
     if (validationError) {
-      setCloseError(validationError);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
+      return failWith(validationError);
     }
-    const result = await closeCurrentShift({
-      shiftId: closingShift.id,
-      expectedCashPhysical: story.expectedCash,
-      countedCashPhysical: countedNumeric,
-      expectedReservedCash: story.reservedCash.total,
-      countedReservedCash: countedReservedNumeric,
-      banks: story.bankStories.map((bank) => ({
-        bankId: bank.bankId,
-        bankName: bank.bankName,
-        expectedBalance: bank.expectedBalance,
-        countedBalance: Number(state.countedBanks[bank.bankId]),
-      })),
-      observations,
-    });
-    if (!result.success || !result.shift?.closing) {
-      setCloseError(
-        result.error ??
-        "No se pudo cerrar el turno. Revisa los datos e inténtalo de nuevo.",
-      );
-      setState((s) => ({ ...s, isConfirming: false }));
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
-    const reconciled = reconcileAfterShiftClosing(reconciliation);
-    if (!reconciled.success) {
-      setCloseError(
-        reconciled.error ?? "No se pudieron reconciliar los saldos del corte.",
-      );
-      setState((s) => ({ ...s, isConfirming: false }));
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
+
+    submitLockRef.current = true;
+    setIsSubmitting(true);
     setCloseError(null);
-    setState((current) => ({
-      ...current,
-      isDone: true,
-      closedShift: result.shift ?? null,
-      status: result.shift?.closing?.status ?? current.status,
-      countedCash: countedNumeric.toFixed(2),
-      observations,
-    }));
+
+    try {
+      // 1. Resolver identificadores de sesión operativa y terminal
+      let bId = terminalSession.businessId;
+      let wId = terminalSession.workstationId;
+      let token = terminalSession.sessionToken;
+      let opMemberId = terminalSession.operatorMemberId;
+
+      if (typeof window !== "undefined") {
+        const raw = sessionStorage.getItem("cash_control_v2_terminal_session");
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed.token) token = parsed.token;
+            if (parsed.workstationId) wId = parsed.workstationId;
+            if (parsed.operatorMemberId) opMemberId = parsed.operatorMemberId;
+          } catch { }
+        }
+      }
+
+      if (!opMemberId && authenticatedUser?.userId) {
+        opMemberId = authenticatedUser.userId;
+      }
+
+      if (!bId || !wId) {
+        const ownerRes = await v2Client.getOwnerSession();
+        if (ownerRes.ok && ownerRes.data) {
+          if (!bId) bId = ownerRes.data.businessId;
+          if (!wId && ownerRes.data.defaultWorkstation) {
+            wId = ownerRes.data.defaultWorkstation.id;
+          }
+        }
+      }
+
+      if (!bId || !wId) {
+        return failWith(
+          "No se pudo identificar la empresa o la estación de trabajo activa para registrar el corte. Recarga la página o vuelve a iniciar sesión en la estación.",
+        );
+      }
+
+      // 2. Obtener recursos de tesorería del Núcleo V2
+      const UUID_REGEX =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      let treasuryResources: TreasuryResourceItem[] = [];
+      const treasuryRes = await v2Client.getTreasuryResources();
+      if (treasuryRes.ok && treasuryRes.data) {
+        treasuryResources = treasuryRes.data;
+      }
+
+      let sourceCashId = cash.id;
+      if (!sourceCashId || !UUID_REGEX.test(sourceCashId)) {
+        const cashBox =
+          treasuryResources.find(
+            (r) => r.type === "cash_box" && r.code !== "CASH-RESERVE",
+          ) ?? treasuryResources.find((r) => r.type === "cash_box");
+        if (cashBox) sourceCashId = cashBox.id;
+      }
+
+      if (!sourceCashId || !UUID_REGEX.test(sourceCashId)) {
+        return failWith(
+          "No se encontró el recurso de tesorería de Caja 1 en el servidor. Verifica la configuración de tesorería o recarga la página.",
+        );
+      }
+
+      let cash2ResourceId = cashReserve.id;
+      if (!cash2ResourceId || !UUID_REGEX.test(cash2ResourceId)) {
+        const cash2Box = treasuryResources.find(
+          (r) => r.type === "cash_box" && r.code === "CASH-RESERVE",
+        );
+        if (cash2Box) cash2ResourceId = cash2Box.id;
+      }
+
+      // 3. Mapear conteo de efectivo (Caja 1 + Caja 2) a cashCounts en centavos enteros
+      const countedAvailableCents =
+        parseCurrencyToCents(state.countedAvailableCash) ??
+        pesosToCents(countedAvailableNumeric);
+      const countedReservedCents =
+        parseCurrencyToCents(effectiveReservedStr) ??
+        pesosToCents(countedReservedNumeric);
+      const totalCountedCashCents =
+        countedAvailableCents + countedReservedCents;
+      const countedCash2Cents =
+        parseCurrencyToCents(effectiveCash2Str) ??
+        pesosToCents(countedCash2Numeric);
+
+      if (
+        !Number.isInteger(countedAvailableCents) ||
+        countedAvailableCents < 0 ||
+        !Number.isInteger(countedReservedCents) ||
+        countedReservedCents < 0 ||
+        totalCountedCashCents < 0 ||
+        !Number.isInteger(totalCountedCashCents) ||
+        !Number.isInteger(countedCash2Cents) ||
+        countedCash2Cents < 0
+      ) {
+        return failWith(
+          "El conteo de efectivo físico (Caja 1 y Caja 2) debe ser un monto válido mayor o igual a $0.00.",
+        );
+      }
+
+      const cashCounts: CashCountItem[] = [
+        {
+          resource_id: sourceCashId,
+          counted_amount_cents: totalCountedCashCents,
+          notes: observations.trim() || null,
+        },
+      ];
+      if (cash2ResourceId && UUID_REGEX.test(cash2ResourceId)) {
+        cashCounts.push({
+          resource_id: cash2ResourceId,
+          counted_amount_cents: countedCash2Cents,
+          notes: observations.trim() || null,
+        });
+      }
+
+      // 4. Mapear saldos bancarios observados y movimientos auditados a bankAudits
+      const bankAudits: BankAuditItem[] = [];
+      for (const bankStory of story.bankStories) {
+        let bankResourceId = bankStory.bankId;
+
+        if (!UUID_REGEX.test(bankResourceId)) {
+          const matchedBank = treasuryResources.find(
+            (r) =>
+              r.type === "bank_account" &&
+              (r.name.toLowerCase() === bankStory.bankName.toLowerCase() ||
+                r.code.toLowerCase() === bankStory.accountName.toLowerCase()),
+          );
+          if (matchedBank) {
+            bankResourceId = matchedBank.id;
+          }
+        }
+
+        if (!UUID_REGEX.test(bankResourceId)) {
+          return failWith(
+            `No se encontró en el servidor la cuenta bancaria "${bankStory.bankName}". Es posible que haya sido eliminada o desactivada; recarga la página para actualizar la lista.`,
+          );
+        }
+
+        const rawValue = state.countedBanks[bankStory.bankId] ?? "";
+        const parsedCents = parseCurrencyToCents(rawValue);
+        const observedBalanceCents =
+          parsedCents !== null
+            ? parsedCents
+            : pesosToCents(Number(rawValue) || 0);
+
+        if (
+          observedBalanceCents < 0 ||
+          !Number.isInteger(observedBalanceCents)
+        ) {
+          return failWith(
+            `El saldo real capturado para "${bankStory.bankName}" no es válido. Debe ser un importe mayor o igual a $0.00.`,
+          );
+        }
+
+        // Mapear verificaciones revisadas del banco hacia public.bank_audit_items
+        const verifsForBank = bankVerifications[bankStory.bankId] ?? {};
+        const reviewedVerifs = Object.values(verifsForBank).filter(
+          (v) => v.reviewStatus !== "pending",
+        );
+
+        let auditSubItems: BankAuditSubItem[] | undefined;
+        if (reviewedVerifs.length > 0) {
+          let movementsForBank = bankMovementsByBank[bankStory.bankId];
+          if (!movementsForBank && closingShift.id) {
+            const movRes = await v2Client.getShiftBankMovements(
+              closingShift.id,
+              bankStory.bankId,
+            );
+            if (movRes.ok && movRes.data) {
+              movementsForBank = movRes.data.movements;
+            }
+          }
+
+          const movementMap = new Map<string, ShiftBankMovement>(
+            (movementsForBank ?? []).map((m) => [m.id, m]),
+          );
+          const storyMovementsMap = new Map(
+            [...bankStory.entries, ...bankStory.outputs].map((m) => [m.id, m]),
+          );
+
+          auditSubItems = reviewedVerifs.map((v): BankAuditSubItem => {
+            const v2Mov = movementMap.get(v.movementId);
+            const fallbackMov = storyMovementsMap.get(v.movementId);
+
+            let category: BankAuditSubItem["category"] = "other";
+            if (v2Mov) {
+              const normalized = getNormalizedBankOperationType(
+                v2Mov.operationType,
+                v2Mov.direction,
+              );
+              if (normalized === "deposito") {
+                category = "deposit";
+              } else if (normalized === "retiro") {
+                category = "withdrawal";
+              } else {
+                category = "other";
+              }
+            } else if (fallbackMov) {
+              category =
+                fallbackMov.sourceType === "other_movement"
+                  ? "other"
+                  : fallbackMov.direction === "in"
+                    ? "withdrawal"
+                    : "deposit";
+            }
+
+            let verdict: BankAuditSubItem["verdict"] = "coincide";
+            if (v.reviewStatus === "reviewed_with_difference") {
+              if (v.discrepancyReason === "movimiento_no_localizado") {
+                verdict = "falta_en_sistema";
+              } else if (
+                v.discrepancyReason === "importe_diferente" ||
+                v.discrepancyReason === "diferencia_fecha_referencia"
+              ) {
+                verdict = "datos_incorrectos";
+              } else {
+                verdict = "genera_incidencia";
+              }
+            }
+
+            const rawDate = v2Mov?.createdAt || fallbackMov?.registeredAt;
+            const movementDate =
+              rawDate && !Number.isNaN(Date.parse(rawDate))
+                ? new Date(rawDate).toISOString().slice(0, 10)
+                : null;
+
+            const amountCents = v2Mov
+              ? Math.abs(v2Mov.amountCents)
+              : fallbackMov
+                ? Math.abs(pesosToCents(fallbackMov.amount))
+                : 0;
+
+            const reasonLabel = v.discrepancyReason
+              ? DISCREPANCY_LABELS[v.discrepancyReason]
+              : null;
+            const itemNote =
+              [reasonLabel, v.notes?.trim()].filter(Boolean).join(" — ") ||
+              null;
+
+            return {
+              bank_movement_ref:
+                v.bankAppRef?.trim() ||
+                v.voucherRef?.trim() ||
+                v2Mov?.bankFolio ||
+                v2Mov?.operationFolio ||
+                fallbackMov?.folio ||
+                v.movementId,
+              movement_date: movementDate,
+              category,
+              amount_cents: amountCents,
+              verdict,
+              notes: itemNote,
+            };
+          });
+        }
+
+        const bankSummary = bankSummaries[bankStory.bankId];
+        const bankNote = bankSummary
+          ? `Auditoría bancaria: ${bankSummary.reviewedMovements}/${bankSummary.totalMovements} movimientos revisados${bankSummary.movementsWithDifferences > 0 ? ` (${bankSummary.movementsWithDifferences} con diferencia)` : ""}.`
+          : null;
+
+        bankAudits.push({
+          resource_id: bankResourceId,
+          observed_balance_cents: observedBalanceCents,
+          notes: bankNote,
+          ...(auditSubItems && auditSubItems.length > 0
+            ? { items: auditSubItems }
+            : {}),
+        });
+      }
+
+      // 5. Clave de idempotencia única
+      const idempotencyKey = `cut-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+      const auditedShiftIds =
+        closingShift.id && UUID_REGEX.test(closingShift.id)
+          ? [closingShift.id]
+          : undefined;
+
+      // 6. Invocar únicamente v2Client.performCut
+      const cutParams: PerformCutParams = {
+        businessId: bId,
+        workstationId: wId,
+        idempotencyKey,
+        auditedShiftIds,
+        cashCounts,
+        bankAudits,
+        sessionToken: token || null,
+        operatorMemberId: opMemberId || null,
+        notes: observations.trim() || null,
+      };
+
+      const cutResult = await v2Client.performCut(cutParams);
+
+      if (!cutResult.ok) {
+        const errMsg =
+          cutResult.message ||
+          `El servidor rechazó el cierre del corte (código: ${cutResult.code || "UNKNOWN"}).`;
+        return failWith(errMsg);
+      }
+
+      const confirmedCut = cutResult.data;
+
+      // 7. Refrescar datos contables locales
+      reconcileAfterShiftClosing(reconciliation);
+      await refreshFinancialData();
+
+      // 8. Estado final de corte (considerando Caja 1 + Caja 2 + bancos)
+      const totalDifference =
+        (cashDifference || 0) +
+        (cash2Difference || 0) +
+        bankDifferences.reduce((sum, b) => sum + (b.difference || 0), 0);
+      const hasAnyShortage =
+        Math.round((cashDifference || 0) * 100) < 0 ||
+        Math.round((cash2Difference || 0) * 100) < 0 ||
+        bankDifferences.some(
+          (b) => b.difference !== null && Math.round(b.difference * 100) < 0,
+        );
+      const closingStatus: "balanced" | "shortage" | "surplus" =
+        confirmedCut.has_differences
+          ? Math.round(totalDifference * 100) < 0
+            ? "shortage"
+            : Math.round(totalDifference * 100) > 0
+              ? "surplus"
+              : hasAnyShortage
+                ? "shortage"
+                : "surplus"
+          : "balanced";
+
+      const shiftCommissions = {
+        total: story.commissionProfit.totalCommissionProfit,
+        cash: story.commissionProfit.cashCommissionProfit,
+        bank: story.commissionProfit.bankCommissionProfit,
+        deposits: story.commissionProfit.depositCommissionProfit,
+        withdrawals: story.commissionProfit.withdrawalCommissionProfit,
+        operationsCount:
+          story.commissionProfit.cashMovements.length +
+          story.commissionProfit.bankMovements.length,
+      };
+
+      const closedShiftWithClosing: Shift = {
+        ...closingShift,
+        status: "closed",
+        closedAt: new Date().toISOString(),
+        commissions: shiftCommissions,
+        closing: {
+          status: closingStatus,
+          closedAt: new Date().toISOString(),
+          closedByUserId:
+            authenticatedUser?.userId ?? closingShift.responsibleUserId,
+          closedByUserName:
+            authenticatedUser?.userName ?? closingShift.responsibleUserName,
+          expectedCashPhysical: story.expectedCash,
+          countedCashPhysical: totalCountedCashNumeric,
+          expectedReservedCash: story.reservedCash.total,
+          countedReservedCash: countedReservedNumeric,
+          expectedCash2: expectedCash2Balance,
+          countedCash2: countedCash2Numeric,
+          banks: bankDifferences.map((b) => ({
+            bankId: b.bankId,
+            bankName: b.bankName,
+            expectedBalance: b.expectedBalance,
+            countedBalance: b.countedBalance ?? 0,
+            difference: b.difference ?? 0,
+          })),
+          totalDifference,
+          commissions: shiftCommissions,
+          observations: observations.trim() || undefined,
+        },
+      };
+
+      if (closingShift?.id) {
+        clearBankAuditDraft(closingShift.id);
+      }
+
+      // Fijar vista de resultado antes de limpiar los contextos globales para evitar parpadeo
+      setState((current) => ({
+        ...current,
+        status: closingStatus,
+        isDone: true,
+        closedShift: closedShiftWithClosing,
+      }));
+
+      const cutFolioLabel = confirmedCut.folio
+        ? ` (Folio: ${confirmedCut.folio})`
+        : "";
+      const closingDetail =
+        closingStatus === "balanced"
+          ? "Saldos cuadrados sin diferencias."
+          : closingStatus === "shortage"
+            ? "Cerrado con faltante registrado en incidencias."
+            : "Cerrado con sobrante registrado en incidencias.";
+      showSuccess(
+        `El turno ${closingShift.folio} se cerró correctamente${cutFolioLabel}. ${closingDetail} Comisiones del turno: ${formatCurrency(shiftCommissions.total)}.`,
+        "Corte de caja finalizado",
+      );
+
+      // 9. Sincronizar de inmediato los contextos de sesión, terminal y turnos
+      // para reflejar "Sin participación" y "Sin turno abierto" en toda la barra superior
+      terminalSession.clearSession();
+      await Promise.all([
+        refreshSessionData(),
+        refreshShifts(),
+        terminalSession.refreshStatus(bId, wId, null),
+      ]);
+      return true;
+    } catch (err) {
+      return failWith(
+        err instanceof Error
+          ? `No se pudo completar el corte de caja: ${err.message}`
+          : "Ocurrió un error inesperado de conexión o del sistema al registrar el corte de caja. Verifica tu conexión e inténtalo nuevamente.",
+      );
+    } finally {
+      submitLockRef.current = false;
+      setIsSubmitting(false);
+    }
   }
 
-  function handleViewCategory(category: CashMovementCategory) {
-    if (!story) return;
-    setState((current) => ({
-      ...current,
-      activeDetail: {
-        category,
-        movements: story.allMovements.filter(
-          (movement) => movement.category === category,
-        ),
-      },
-    }));
-  }
-
-  function handleViewReserved() {
-    if (!story) return;
-    setState((current) => ({
-      ...current,
-      activeDetail: {
-        category: "reserved_withdrawal",
-        movements: story.reservedCash.movements,
-      },
-    }));
-  }
-
-  function handleCloseDetail() {
-    setState((current) => ({ ...current, activeDetail: null }));
-  }
-
+  // Vista de éxito del corte confirmado
   if (state.isDone && state.closedShift) {
     return (
       <div className="space-y-6">
-        <PageHeader
-          title="Corte de caja"
-          description="El corte quedó guardado en el turno cerrado."
-        />
         <CashClosingResult shift={state.closedShift} />
       </div>
     );
   }
 
-  return (
-    <div className="space-y-6" ref={storyRef}>
-      <PageHeader
-        title="Corte de caja"
-        description="Entiende de dónde salió cada peso antes de cerrar el corte."
-      />
+  // Avance secuencial obligatorio (Regla 5.2): completar Paso 1 antes de Paso 2,
+  // y Paso 2 antes de Paso 3. Retroceso siempre libre.
+  // En modo solo lectura (Apoyo), se permite recorrer los pasos para consulta sin editar.
+  const canGoToStep2 = hasCountedCashValues || isReadOnlySupport;
+  const canGoToStep3 =
+    (hasCountedCashValues && hasAllBankValues) || isReadOnlySupport;
 
-      <ShiftClosingHeader shift={closingShift} />
-      {!canClose && (
-        <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
-          Solo el responsable actual del turno puede realizar el corte de caja.
-        </p>
-      )}
-      {closeError && (
-        <p role="alert" className="text-sm text-red-700">
-          {closeError}
-        </p>
-      )}
-
-      <TurnStoryHero expectedCash={story.expectedCash} />
-
-      <section className="space-y-4">
-        <div ref={openingRef}>
-          <FinancialTimelineCard timeline={story.timeline} />
-        </div>
-      </section>
-
-      <section className="grid gap-4 lg:grid-cols-[1.3fr_0.7fr]">
-        <ReservedCashCard
-          reservedCash={story.reservedCash.total}
-          availableCash={story.availableCash}
-          movements={story.reservedCash.movements}
-          onViewReserved={handleViewReserved}
-        />
-      </section>
-
-      <section className="grid gap-4 xl:grid-cols-2">
-        <div ref={entriesRef}>
-          <CashMovementBreakdown
-            title="Ingresos"
-            totalLabel="Total de ingresos"
-            total={story.totalEntries}
-            movements={story.allMovements.filter(
-              (movement) => movement.direction === "in",
-            )}
-            emptyMessage="No hay entradas de efectivo registradas en este corte."
-            onViewCategory={handleViewCategory}
-          />
-        </div>
-        <div ref={outputsRef}>
-          <CashMovementBreakdown
-            title="Egresos"
-            totalLabel="Total de egresos"
-            total={story.totalOutputs}
-            movements={story.allMovements.filter(
-              (movement) => movement.direction === "out",
-            )}
-            emptyMessage="No hay salidas de efectivo registradas en este corte."
-            onViewCategory={handleViewCategory}
-          />
-        </div>
-      </section>
-
-      <BankStoriesSection bankStories={story.bankStories} />
-
-      <CommissionProfitCard
-        isOwner={isOwner}
-        total={story.commissionProfit.totalCommissionProfit}
-        depositTotal={story.commissionProfit.depositCommissionProfit}
-        withdrawalTotal={story.commissionProfit.withdrawalCommissionProfit}
-        cashTotal={story.commissionProfit.cashCommissionProfit}
-        bankTotal={story.commissionProfit.bankCommissionProfit}
-        bankBreakdown={story.commissionProfit.bankBreakdown}
-      />
-
-      {!state.isCounting ? (
-        <ReadyToCountCard onStartCount={handleStartCount} canStart={canClose} />
-      ) : (
-        <section ref={countRef} className="space-y-6 scroll-mt-6">
-          <CashClosingConfirmation
-            canConfirm={canClose}
-            countedCash={state.countedCash}
-            countedAvailableCash={state.countedAvailableCash}
-            countedReservedCash={state.countedReservedCash}
-            countedBanks={state.countedBanks}
-            expectedCash={story.expectedCash}
-            commissionProfit={story.commissionProfit}
-            reservedCash={story.reservedCash.total}
-            availableCash={story.availableCash}
-            bankStories={story.bankStories}
-            isOwner={isOwner}
-            difference={difference}
-            observations={state.observations}
-            onCountedAvailableCashChange={(countedAvailableCash) =>
-              setState((current) => ({ ...current, countedAvailableCash }))
-            }
-            onCountedReservedCashChange={(countedReservedCash) =>
-              setState((current) => ({ ...current, countedReservedCash }))
-            }
-            onCountedBankChange={(bankId, value) =>
-              setState((current) => ({
-                ...current,
-                countedBanks: { ...current.countedBanks, [bankId]: value },
-              }))
-            }
-            onObservationsChange={(observations) =>
-              setState((current) => ({ ...current, observations }))
-            }
-            onBack={handleBackToReview}
-            onConfirm={handleConfirm}
-          />
-        </section>
-      )}
-
-      <MovementDetailsModal
-        isOpen={state.activeDetail !== null}
-        onClose={handleCloseDetail}
-        category={state.activeDetail?.category ?? "cash_deposit"}
-        movements={state.activeDetail?.movements ?? []}
-      />
-    </div>
-  );
-}
-
-function TurnStoryHero({ expectedCash }: { expectedCash: number }) {
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <p className="text-sm font-semibold uppercase tracking-wide text-slate-400">
-        Según los movimientos registrados
-      </p>
-      <div className="mt-3 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h2 className="text-3xl font-bold text-slate-950 tabular-nums md:text-4xl">
-            {formatCurrency(expectedCash)}
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm text-slate-600">
-            Este es el efectivo que debería existir físicamente: lo que había al
-            comenzar, más lo que entró y menos lo que salió.
-          </p>
-        </div>
-        <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-          Primero revisa la historia del dinero. Después inicia el conteo.
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function FinancialTimelineCard({ timeline }: { timeline: FinancialTimeline }) {
-  const [selectedEvent, setSelectedEvent] =
-    useState<FinancialTimelineEvent | null>(null);
-  const visibleEvents = timeline.events.slice(0, 8);
-  const hiddenCount = Math.max(
-    0,
-    timeline.events.length - visibleEvents.length,
-  );
-
-  return (
-    <>
-      <section className="w-full rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="text-lg font-bold text-slate-950">
-          Cómo llegamos a esta cantidad
-        </h3>
-        <p className="mt-1 text-sm text-slate-500">
-          Reconstruimos el dinero paso a paso usando todos los movimientos
-          registrados.
-        </p>
-
-        {timeline.reconstructionIssues.length > 0 && (
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-            {timeline.reconstructionIssues.map((issue) => (
-              <p key={issue}>{issue}</p>
-            ))}
-          </div>
-        )}
-
-        <div className="mt-5 space-y-6">
-          <TimelineStart timeline={timeline} />
-          <section>
-            <h4 className="text-sm font-bold uppercase tracking-wide text-slate-400">
-              Lo que ocurrió
-            </h4>
-            <div className="relative mt-4 space-y-0 pl-6 before:absolute before:top-2 before:bottom-2 before:left-2 before:w-px before:bg-slate-200">
-              {visibleEvents.map((event) => (
-                <TimelineEventCard
-                  key={event.id}
-                  event={event}
-                  onView={() => setSelectedEvent(event)}
-                />
-              ))}
-            </div>
-            {hiddenCount > 0 && (
-              <details className="mt-4">
-                <summary className="cursor-pointer text-sm font-semibold text-blue-700">
-                  Ver {hiddenCount} movimientos más
-                </summary>
-                <div className="relative mt-4 space-y-0 pl-6 before:absolute before:top-2 before:bottom-2 before:left-2 before:w-px before:bg-slate-200">
-                  {timeline.events.slice(visibleEvents.length).map((event) => (
-                    <TimelineEventCard
-                      key={event.id}
-                      event={event}
-                      onView={() => setSelectedEvent(event)}
-                    />
-                  ))}
-                </div>
-              </details>
-            )}
-          </section>
-          <TimelineFinal timeline={timeline} />
-        </div>
-      </section>
-
-      <TimelineEventDetailsModal
-        event={selectedEvent}
-        onClose={() => setSelectedEvent(null)}
-      />
-    </>
-  );
-}
-
-function TimelineStart({ timeline }: { timeline: FinancialTimeline }) {
-  return (
-    <section className="rounded-xl bg-slate-50 p-4">
-      <h4 className="text-sm font-bold uppercase tracking-wide text-slate-400">
-        Al comenzar
-      </h4>
-      <div className="mt-4 grid gap-5 lg:grid-cols-[0.9fr_1.4fr]">
-        <div>
-          <p className="text-sm font-semibold text-slate-900">Efectivo</p>
-          <p className="mt-2 text-2xl font-bold text-slate-950 tabular-nums">
-            {formatCurrency(timeline.initialCash)}
-          </p>
-          <div className="mt-3 space-y-2 text-sm">
-            <SplitRow
-              label="Caja disponible"
-              value={timeline.initialAvailableCash}
-            />
-            <SplitRow
-              label="Caja de retiros apartados"
-              value={timeline.initialReservedCash}
-            />
-            <SplitRow
-              label="Total en efectivo"
-              value={timeline.initialCash}
-              strong
-            />
-          </div>
-        </div>
-        <div className="border-t border-slate-200 pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
-          <p className="text-sm font-semibold text-slate-900">Bancos</p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {timeline.initialBanks.map((bank) => (
-              <SplitRow
-                key={bank.bankId}
-                label={bank.bankName}
-                value={bank.initialBalance}
-              />
-            ))}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function TimelineEventCard({
-  event,
-  onView,
-}: {
-  event: FinancialTimelineEvent;
-  onView: () => void;
-}) {
-  const amount = getTimelineEventMainAmount(event);
-  const badge = getTimelineEventBadge(event);
-  const reference = getTimelineEventReference(event);
-
-  return (
-    <article className="relative pb-6 last:pb-0">
-      <span className="absolute -left-[1.15rem] top-1.5 h-3 w-3 rounded-full border-2 border-white bg-emerald-200 ring-1 ring-emerald-100" />
-      <div className="rounded-xl border-b border-slate-100 bg-white/70 px-3 py-3 transition hover:bg-slate-50/80 sm:px-4">
-        <div className="grid gap-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)_8rem_5.25rem] sm:items-center">
-          <div className="flex items-center justify-between gap-3 sm:block">
-            <span className="text-sm font-bold text-slate-500 tabular-nums">
-              {formatTimelineTime(event.occurredAt)}
-            </span>
-            <span className="sm:hidden">
-              <TimelineBadge label={badge} />
-            </span>
-          </div>
-          <div className="hidden sm:block">
-            <TimelineBadge label={badge} />
-          </div>
-          <p className="min-w-0 truncate text-sm font-semibold text-slate-900">
-            {reference}
-          </p>
-          <p className="row-start-3 text-sm font-bold text-slate-950 tabular-nums sm:row-auto sm:text-right">
-            {amount}
-          </p>
-          <button
-            type="button"
-            title="Ver detalle del movimiento"
-            aria-label={`Ver detalle del movimiento ${reference}`}
-            onClick={onView}
-            className="row-start-3 inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 justify-self-end rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 sm:row-auto sm:h-9"
-          >
-            <Eye aria-hidden="true" className="h-4 w-4" />
-            <span>VER</span>
-          </button>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function TimelineBadge({ label }: { label: string }) {
-  return (
-    <span className="inline-flex w-fit rounded-full bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-500 ring-1 ring-slate-200">
-      {label}
-    </span>
-  );
-}
-
-function TimelineEventDetailsModal({
-  event,
-  onClose,
-}: {
-  event: FinancialTimelineEvent | null;
-  onClose: () => void;
-}) {
-  useEffect(() => {
-    if (!event) return;
-
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    function handleKeyDown(keyboardEvent: KeyboardEvent) {
-      if (keyboardEvent.key === "Escape") {
-        onClose();
-      }
+  const goToStep = (step: 1 | 2 | 3) => {
+    const isMovingForward = step > activeStep;
+    if (isMovingForward) {
+      if (step === 2 && !canGoToStep2) return;
+      if (step === 3 && !canGoToStep3) return;
     }
 
-    window.addEventListener("keydown", handleKeyDown);
+    if (step !== 2 && expandedBankId) {
+      latestBankRequestIdRef.current = null;
+      setExpandedBankId(null);
+      setActiveBankDetail(null);
+      setIsLoadingBankDetail(false);
+      persistDraftPatch({ activeAuditBankId: null });
+    }
+    setActiveStep(step);
+    scrollToTop();
+  };
 
-    return () => {
-      document.body.style.overflow = originalOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [event, onClose]);
-
-  if (!event) {
-    return null;
-  }
-
-  const reference = getTimelineEventReference(event);
-  const bank = getTimelineEventDetail(event, "Banco");
-  const commission = getTimelineEventDetail(event, "Comisi");
-  const reason = getTimelineEventDetail(event, "Motivo");
-  const commissionLocation = getCommissionLocation(event.commissionInfo);
+  const pendingBankNames = bankDifferences
+    .filter((b) => b.isPending)
+    .map((b) => b.bankName);
 
   return (
-    <ModalShell
-      title="Detalle del movimiento"
-      description={getTimelineEventBadge(event)}
-      onClose={onClose}
-      closeOnOverlayClick
-      maxWidth="xl"
-      labelledById="timeline-event-detail-title"
-      footer={
-        <div className="flex justify-end">
-          <button type="button" onClick={onClose} className="btn-secondary">
-            Cerrar
-          </button>
-        </div>
-      }
-    >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TimelineDetailItem label="Tipo" value={getTimelineEventBadge(event)} />
-        <TimelineDetailItem
-          label="Fecha"
-          value={formatTimelineCalendarDate(event.occurredAt)}
-        />
-        <TimelineDetailItem
-          label="Hora"
-          value={formatTimelineTime(event.occurredAt)}
-        />
-        <TimelineDetailItem
-          label="Monto"
-          value={getTimelineEventMainAmount(event)}
-        />
-        <TimelineDetailItem label="Persona/referencia" value={reference} />
-        {bank && <TimelineDetailItem label="Banco" value={bank} />}
-        {commission && (
-          <TimelineDetailItem label="Comision" value={commission} />
-        )}
-        {commissionLocation && (
-          <TimelineDetailItem label="Quedo en" value={commissionLocation} />
-        )}
-        {reason && <TimelineDetailItem label="Motivo" value={reason} />}
-        <TimelineDetailItem label="Registrado por" value={event.actor} />
-      </div>
-
-      {event.description && (
-        <p className="mt-4 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3 text-sm text-slate-600">
-          {event.description}
-        </p>
-      )}
-
-      <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
-        <h3 className="text-sm font-bold uppercase tracking-wide text-slate-400">
-          Impacto del movimiento
-        </h3>
-        <ImpactTable impacts={event.impacts} />
-      </section>
-
-      {(event.commissionInfo || event.note) && (
-        <div className="mt-4 space-y-2 text-xs">
-          {event.commissionInfo && (
-            <p className="inline-flex rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 text-cyan-800">
-              {event.commissionInfo}
-            </p>
-          )}
-          {event.note && (
-            <p className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-slate-500">
-              {event.note}
-            </p>
-          )}
-        </div>
-      )}
-    </ModalShell>
-  );
-}
-
-function TimelineDetailItem({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
-      <p className="text-xs font-medium uppercase text-slate-400">{label}</p>
-      <p className="mt-1 break-words text-sm font-semibold text-slate-800">
-        {value}
-      </p>
-    </div>
-  );
-}
-
-function ImpactTable({ impacts }: { impacts: FinancialTimelineImpact[] }) {
-  return (
-    <div className="mt-4 overflow-hidden rounded-lg border border-slate-100">
-      <div className="hidden grid-cols-[1.2fr_1fr_1fr_1fr] bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-400 sm:grid">
-        <span>Recurso</span>
-        <span className="text-right">Antes</span>
-        <span className="text-right">Cambio</span>
-        <span className="text-right">Después</span>
-      </div>
-      <div className="divide-y divide-slate-100">
-        {impacts.map((impact) => (
-          <ImpactRow key={impact.resourceId} impact={impact} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ImpactRow({ impact }: { impact: FinancialTimelineImpact }) {
-  const isPositive = impact.amount > 0;
-  const isNegative = impact.amount < 0;
-  const valueClass = isPositive
-    ? "text-emerald-700"
-    : isNegative
-      ? "text-orange-700"
-      : "text-slate-500";
-
-  return (
-    <div className="grid gap-2 bg-white px-3 py-3 text-sm sm:grid-cols-[1.2fr_1fr_1fr_1fr] sm:items-center">
-      <div>
-        <p className="font-semibold text-slate-900">{impact.resourceName}</p>
-        {impact.detail && (
-          <p className="mt-1 text-xs text-slate-500">{impact.detail}</p>
-        )}
-      </div>
-      <TimelineValue label="Antes" value={formatCurrency(impact.before)} />
-      <TimelineValue
-        label="Cambio"
-        value={formatSignedCurrency(impact.amount)}
-        className={valueClass}
+    <div ref={pageTopRef} className="space-y-6">
+      <PageHeader
+        title="Corte de caja"
+        description="Verifica el efectivo físico, concilia tus cuentas bancarias y confirma el cierre del turno."
+        className="mb-0"
       />
-      <TimelineValue label="Después" value={formatCurrency(impact.after)} />
-    </div>
-  );
-}
 
-function TimelineValue({
-  label,
-  value,
-  className = "text-slate-800",
-}: {
-  label: string;
-  value: string;
-  className?: string;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 sm:block sm:text-right">
-      <span className="text-xs text-slate-400 sm:hidden">{label}</span>
-      <span className={`font-semibold tabular-nums ${className}`}>{value}</span>
-    </div>
-  );
-}
-
-function _LegacyTimelineEventCard({
-  event,
-}: {
-  event: FinancialTimelineEvent;
-}) {
-  return (
-    <article className="hidden rounded-xl border border-slate-100 bg-slate-50 p-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <span className="inline-flex rounded-full bg-white px-2.5 py-1 text-xs font-bold text-slate-500 ring-1 ring-slate-200">
-            {event.badge}
-          </span>
-          <h5 className="mt-2 text-base font-bold text-slate-950">
-            {formatTimelineDate(event.occurredAt)} · {event.title}
-          </h5>
-          <p className="mt-1 text-sm text-slate-600">{event.description}</p>
-          <p className="mt-1 text-xs text-slate-400">
-            Registrado por: {event.actor}
-          </p>
-        </div>
-        <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2 lg:min-w-72">
-          {event.details.map((detail) => (
-            <div key={detail.label} className="rounded-lg bg-white px-3 py-2">
-              <p className="font-medium text-slate-400">{detail.label}</p>
-              <p className="mt-0.5 font-semibold text-slate-700">
-                {detail.value}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-3 xl:grid-cols-2">
-        {event.impacts.map((impact) => (
-          <ImpactCard
-            key={`${event.id}-${impact.resourceId}`}
-            impact={impact}
-          />
-        ))}
-      </div>
-
-      {(event.commissionInfo || event.note) && (
-        <div className="mt-4 grid gap-2 text-xs sm:grid-cols-2">
-          {event.commissionInfo && (
-            <p className="rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 text-cyan-800">
-              {event.commissionInfo}
-            </p>
-          )}
-          {event.note && (
-            <p className="rounded-lg border border-slate-100 bg-white px-3 py-2 text-slate-500">
-              {event.note}
-            </p>
-          )}
+      {/* Alerta de error si ocurre */}
+      {closeError && (
+        <div
+          role="alert"
+          className="cc-panel-inset flex items-center gap-3 rounded-2xl border-rose-200 p-4 text-sm font-semibold text-rose-800 dark:border-rose-500/40 dark:text-rose-300"
+        >
+          <IconBadge icon={AlertTriangle} tone="rose" size="sm" />
+          <span>{closeError}</span>
         </div>
       )}
-    </article>
-  );
-}
 
-function ImpactCard({ impact }: { impact: FinancialTimelineImpact }) {
-  const isPositive = impact.amount > 0;
-  const isNegative = impact.amount < 0;
-  const valueClass = isPositive
-    ? "text-emerald-700"
-    : isNegative
-      ? "text-orange-700"
-      : "text-slate-500";
-
-  return (
-    <div className="rounded-xl border border-slate-100 bg-white p-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-bold text-slate-950">
-          {impact.resourceName}
-        </p>
-        <span className="rounded-full bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-500">
-          {impact.resourceType === "bank" ? "Banco" : "Caja"}
-        </span>
-      </div>
-      <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-        <TinyTimelineMetric
-          label="Antes"
-          value={formatCurrency(impact.before)}
-        />
-        <TinyTimelineMetric
-          label="Movimiento"
-          value={formatSignedCurrency(impact.amount)}
-          className={valueClass}
-        />
-        <TinyTimelineMetric
-          label="Después"
-          value={formatCurrency(impact.after)}
-        />
-      </div>
-      {impact.detail && (
-        <p className="mt-3 text-xs text-slate-500">{impact.detail}</p>
-      )}
-    </div>
-  );
-}
-
-function TimelineFinal({ timeline }: { timeline: FinancialTimeline }) {
-  return (
-    <section className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
-      <h4 className="text-sm font-bold uppercase tracking-wide text-blue-700">
-        Así quedó tu dinero
-      </h4>
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-blue-100 bg-white p-4">
-          <p className="text-sm font-semibold text-slate-900">Efectivo</p>
-          <SplitRow
-            label="Caja disponible"
-            value={timeline.finalAvailableCash}
-          />
-          <SplitRow
-            label="Caja de retiros apartados"
-            value={timeline.finalReservedCash}
-          />
-          <SplitRow
-            label="Total en efectivo"
-            value={timeline.finalCash}
-            strong
-          />
-        </div>
-        <div className="rounded-xl border border-blue-100 bg-white p-4">
-          <p className="text-sm font-semibold text-slate-900">Bancos</p>
-          <div className="mt-3 space-y-2">
-            {timeline.finalBanks.map((bank) => (
-              <SplitRow
-                key={bank.bankId}
-                label={bank.bankName}
-                value={bank.finalBalance}
-              />
-            ))}
-            <div className="border-t border-slate-100 pt-2">
-              <SplitRow
-                label="Total bancos"
-                value={timeline.totalBanks}
-                strong
-              />
-            </div>
+      {/* Aviso de solo lectura para Participante de Apoyo (Regla 16.4) */}
+      {isReadOnlySupport && (
+        <div className="cc-panel-inset flex items-start gap-3 rounded-2xl border-amber-300/80 p-4 dark:border-amber-500/35">
+          <IconBadge icon={ShieldAlert} tone="amber" size="sm" />
+          <div className="text-sm text-slate-900 dark:text-white">
+            <p className="font-bold text-amber-900 dark:text-amber-300">
+              Modo solo lectura (Participante de apoyo)
+            </p>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              Solo el responsable actual del turno (
+              <strong className="text-slate-900 dark:text-white">
+                {closingShift.responsibleUserName || "Responsable del turno"}
+              </strong>
+              ) o el dueño pueden capturar y confirmar el corte de caja.
+            </p>
           </div>
         </div>
-      </div>
-      <div className="mt-4 rounded-xl border border-blue-100 bg-white p-4">
-        <p className="text-sm font-bold text-slate-950">Total controlado</p>
-        <SplitRow label="Caja disponible" value={timeline.finalAvailableCash} />
-        <SplitRow
-          label="Caja de retiros apartados"
-          value={timeline.finalReservedCash}
-        />
-        <SplitRow label="Total bancos" value={timeline.totalBanks} />
-        <div className="mt-2 border-t border-slate-100 pt-2">
-          <SplitRow label="Total" value={timeline.totalControlled} strong />
-        </div>
-      </div>
-    </section>
-  );
-}
+      )}
 
-function _CashStoryCard({
-  openingBalance,
-  totalEntries,
-  totalOutputs,
-  expectedCash,
-  onViewOpening,
-  onViewEntries,
-  onViewOutputs,
-}: {
-  openingBalance: number;
-  totalEntries: number;
-  totalOutputs: number;
-  expectedCash: number;
-  onViewOpening: () => void;
-  onViewEntries: () => void;
-  onViewOutputs: () => void;
-}) {
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="text-lg font-bold text-slate-950">
-        Cómo llegamos a esta cantidad
-      </h3>
-      <p className="mt-1 text-sm text-slate-500">
-        La fórmula reconstruye el efectivo esperado desde la historia real del
-        corte.
-      </p>
+      {/* Encabezado compacto del corte */}
+      <ShiftClosingHeader
+        shift={closingShift}
+        isCounting={state.isCounting}
+        isDone={state.isDone}
+        reconciliationStatus={globalReconciliationStatus}
+      />
 
-      <div className="mt-5 space-y-3">
-        <StoryLine
-          icon={Wallet}
-          label="Caja al iniciar"
-          helper="Lo que había al comenzar el corte."
-          value={openingBalance}
-          tone="neutral"
-          onClick={onViewOpening}
-        />
-        <StoryLine
-          icon={ArrowUp}
-          label="Ingresos"
-          helper="Dinero que aumentó este recurso."
-          value={totalEntries}
-          tone="in"
-          sign="+"
-          onClick={onViewEntries}
-        />
-        <StoryLine
-          icon={ArrowDown}
-          label="Egresos"
-          helper="Dinero que disminuyó este recurso."
-          value={totalOutputs}
-          tone="out"
-          sign="-"
-          onClick={onViewOutputs}
-        />
-        <div className="border-t border-slate-100 pt-3">
-          <StoryLine
-            icon={Banknote}
-            label="Efectivo que debería existir"
-            helper="Lo que debería haber físicamente según los movimientos."
-            value={expectedCash}
-            tone="strong"
+      {/* Barra guiada de 3 pasos (navegable libremente según Sección 5.1) */}
+      <nav
+        aria-label="Pasos del corte de caja"
+        className="grid gap-3 sm:grid-cols-3"
+      >
+        {/* Paso 1: Efectivo */}
+        <button
+          type="button"
+          onClick={() => goToStep(1)}
+          className={`flex items-center gap-3 rounded-2xl border p-4 text-left transition ${activeStep === 1
+            ? "border-blue-500 bg-white ring-2 ring-blue-500/25 shadow-sm dark:border-blue-500 dark:bg-slate-800"
+            : "cc-surface-card hover:border-slate-300 dark:hover:border-slate-600"
+            }`}
+        >
+          <IconBadge
+            icon={
+              hasCountedCashValues
+                ? hasCashDifference
+                  ? AlertTriangle
+                  : CheckCircle2
+                : Banknote
+            }
+            tone={
+              hasCountedCashValues
+                ? hasCashDifference
+                  ? "amber"
+                  : "mint"
+                : activeStep === 1
+                  ? "blue"
+                  : "neutral"
+            }
+            size="md"
           />
-        </div>
-      </div>
-    </section>
-  );
-}
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
+              Paso 1
+            </p>
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              Efectivo en caja
+            </p>
+            <p
+              className={`truncate text-xs font-medium ${!hasCountedCashValues
+                ? "text-slate-500 dark:text-slate-400"
+                : hasCashDifference
+                  ? "text-amber-700 dark:text-amber-300"
+                  : "text-emerald-700 dark:text-emerald-400"
+                }`}
+            >
+              {!hasCountedCashValues
+                ? "Pendiente de contar"
+                : hasCashDifference
+                  ? "Capturado con diferencia"
+                  : "Cuadrado exacto"}
+            </p>
+          </div>
+        </button>
 
-function ReservedCashCard({
-  reservedCash,
-  availableCash,
-  movements,
-  onViewReserved,
-}: {
-  reservedCash: number;
-  availableCash: number;
-  movements: CashMovement[];
-  onViewReserved: () => void;
-}) {
-  return (
-    <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-5 shadow-sm">
-      <h3 className="text-lg font-bold text-slate-950">
-        Dinero apartado para retiros pendientes
-      </h3>
-      <p className="mt-1 text-sm text-slate-600">
-        Este dinero sí está físicamente en el negocio, pero está separado porque
-        corresponde a retiros que todavía no se han entregado.
-      </p>
-
-      <div className="mt-5 space-y-3">
-        <StoryLine
-          icon={PiggyBank}
-          label="Apartado para retiros pendientes"
-          helper={
-            movements.length > 0
-              ? `${movements.length} ${movements.length === 1 ? "retiro pendiente registrado" : "retiros pendientes registrados"} en este turno`
-              : reservedCash > 0
-                ? "Apartados registrados al iniciar el turno"
-                : "Sin efectivo apartado"
+        {/* Paso 2: Bancos */}
+        <button
+          type="button"
+          onClick={() => goToStep(2)}
+          disabled={!canGoToStep2 && activeStep < 2}
+          title={
+            !canGoToStep2 && activeStep < 2
+              ? "Completa primero el conteo de efectivo en el Paso 1"
+              : undefined
           }
-          value={reservedCash}
-          tone="reserved"
-        />
-        <StoryLine
-          icon={Wallet}
-          label="Disponible para trabajar"
-          helper="Lo que queda libre después de considerar lo apartado."
-          value={availableCash}
-          tone="strong"
-        />
-      </div>
-
-      {movements.length > 0 && (
-        <button
-          type="button"
-          onClick={onViewReserved}
-          className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-amber-800 transition hover:text-amber-950"
+          className={`flex items-center gap-3 rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${activeStep === 2
+            ? "border-blue-500 bg-white ring-2 ring-blue-500/25 shadow-sm dark:border-blue-500 dark:bg-slate-800"
+            : "cc-surface-card hover:border-slate-300 dark:hover:border-slate-600"
+            }`}
         >
-          <Eye className="h-4 w-4" />
-          Ver retiros pendientes
-        </button>
-      )}
-    </section>
-  );
-}
-
-function CommissionProfitCard({
-  isOwner,
-  total,
-  depositTotal,
-  withdrawalTotal,
-  cashTotal,
-  bankTotal,
-  bankBreakdown,
-}: {
-  isOwner: boolean;
-  total: number;
-  depositTotal: number;
-  withdrawalTotal: number;
-  cashTotal: number;
-  bankTotal: number;
-  bankBreakdown: Array<{ id: string; label: string; amount: number }>;
-}) {
-  const title = isOwner ? "Ganancias por comisiones" : "Comisiones del corte";
-
-  return (
-    <section className="rounded-2xl border border-cyan-200 bg-white p-5 shadow-sm">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <h3 className="text-lg font-bold text-slate-950">{title}</h3>
-          <p className="mt-1 text-sm text-slate-500">
-            {isOwner
-              ? "Comisiones generadas durante el periodo que estás cerrando y dónde quedó ese dinero."
-              : "Esto forma parte de cómo se movió el dinero durante el corte."}
-          </p>
-        </div>
-        <p className="text-3xl font-bold text-cyan-700 tabular-nums">
-          {formatCurrency(total)}
-        </p>
-      </div>
-
-      <div className="mt-5 grid gap-3 md:grid-cols-2">
-        {isOwner && (
-          <MiniBreakdown
-            title="De dónde salió"
-            rows={[
-              ["Depósitos", depositTotal],
-              ["Retiros", withdrawalTotal],
-            ]}
+          <IconBadge
+            icon={
+              hasAllBankValues && bankDifferences.length > 0
+                ? hasBankDifference
+                  ? AlertTriangle
+                  : CheckCircle2
+                : Building2
+            }
+            tone={
+              hasAllBankValues && bankDifferences.length > 0
+                ? hasBankDifference
+                  ? "amber"
+                  : "mint"
+                : activeStep === 2
+                  ? "blue"
+                  : "neutral"
+            }
+            size="md"
           />
-        )}
-        <MiniBreakdown
-          title="Dónde quedó"
-          rows={[
-            ["Caja física", cashTotal],
-            ["Bancos", bankTotal],
-            ...(isOwner
-              ? bankBreakdown.map((bank) => [bank.label, bank.amount] as const)
-              : []),
-          ]}
-        />
-      </div>
-    </section>
-  );
-}
-
-function BankStoriesSection({
-  bankStories,
-}: {
-  bankStories: BankClosingStory[];
-}) {
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div>
-        <h3 className="text-lg font-bold text-slate-950">Bancos</h3>
-        <p className="mt-1 text-sm text-slate-500">
-          Revisa cómo cambiaron los saldos de cada banco según los movimientos
-          registrados.
-        </p>
-      </div>
-
-      <div className="mt-5 grid gap-4 xl:grid-cols-3">
-        {bankStories.map((bank) => (
-          <BankStoryCard key={bank.bankId} bank={bank} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function BankStoryCard({ bank }: { bank: BankClosingStory }) {
-  return (
-    <article className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-      <h4 className="text-sm font-bold text-slate-950">{bank.bankName}</h4>
-      <p className="mt-1 text-xs text-slate-500">{bank.accountName}</p>
-
-      <div className="mt-4 space-y-3">
-        <BankFormulaLine
-          label="Saldo al iniciar"
-          value={bank.openingBalance}
-          tone="neutral"
-        />
-        <BankFormulaLine
-          label="Ingresos"
-          value={bank.totalEntries}
-          tone="in"
-          sign="+"
-          count={bank.entries.length}
-          movements={bank.entries}
-        />
-        <BankFormulaLine
-          label="Egresos"
-          value={bank.totalOutputs}
-          tone="out"
-          sign="-"
-          count={bank.outputs.length}
-          movements={bank.outputs}
-        />
-        <div className="border-t border-slate-200 pt-3">
-          <BankFormulaLine
-            label="Saldo esperado"
-            value={bank.expectedBalance}
-            tone="strong"
-            sign="="
-          />
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function BankFormulaLine({
-  label,
-  value,
-  tone,
-  sign = "",
-  count,
-  movements,
-}: {
-  label: string;
-  value: number;
-  tone: "neutral" | "in" | "out" | "strong";
-  sign?: string;
-  count?: number;
-  movements?: BankClosingStory["entries"];
-}) {
-  const toneClass = {
-    neutral: "text-slate-700",
-    in: "text-emerald-700",
-    out: "text-orange-700",
-    strong: "text-blue-700",
-  }[tone];
-
-  return (
-    <details className="group">
-      <summary className="flex cursor-pointer list-none items-start justify-between gap-3 rounded-lg py-1 transition hover:bg-white/70">
-        <div className="min-w-0">
-          <p className={`text-sm font-semibold ${toneClass}`}>
-            {sign && <span className="mr-2">{sign}</span>}
-            {label}
-          </p>
-          {count !== undefined && (
-            <p className="mt-0.5 text-xs text-slate-400">
-              {count} {count === 1 ? "movimiento" : "movimientos"}
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
+              Paso 2
             </p>
-          )}
-        </div>
-        <span className={`text-sm font-bold tabular-nums ${toneClass}`}>
-          {formatCurrency(value)}
-        </span>
-      </summary>
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              Bancos y auditoría
+            </p>
+            <p
+              className={`truncate text-xs font-medium ${!hasAllBankValues
+                ? "text-slate-500 dark:text-slate-400"
+                : hasBankDifference
+                  ? "text-amber-700 dark:text-amber-300"
+                  : "text-emerald-700 dark:text-emerald-400"
+                }`}
+            >
+              {bankDifferences.length === 0
+                ? "Sin cuentas bancarias"
+                : !hasAllBankValues
+                  ? `${capturedBanksCount} de ${bankDifferences.length} capturados`
+                  : hasBankDifference
+                    ? "Capturados con diferencia"
+                    : "Todos cuadrados"}
+            </p>
+          </div>
+        </button>
 
-      {movements && movements.length > 0 && (
-        <div className="mt-2 space-y-2 border-l border-slate-200 pl-3">
-          {movements.map((movement) => (
-            <div key={movement.id} className="text-xs text-slate-500">
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate">{movement.description}</span>
-                <span className="font-semibold tabular-nums text-slate-700">
-                  {formatCurrency(movement.amount)}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </details>
-  );
-}
-
-function ReadyToCountCard({
-  onStartCount,
-  canStart,
-}: {
-  onStartCount: () => void;
-  canStart: boolean;
-}) {
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h2 className="text-xl font-bold text-slate-950">
-            ¿Listo para hacer el conteo?
-          </h2>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">
-            Revisa la información anterior y, cuando todo tenga sentido, cuenta
-            el efectivo físico que tienes en caja.
-          </p>
-        </div>
+        {/* Paso 3: Resumen y cierre */}
         <button
           type="button"
-          onClick={onStartCount}
-          disabled={!canStart}
-          className="btn-primary disabled:cursor-not-allowed disabled:opacity-60"
+          onClick={() => goToStep(3)}
+          disabled={!canGoToStep3 && activeStep < 3}
+          title={
+            !canGoToStep3 && activeStep < 3
+              ? "Completa primero los pasos de Efectivo y Bancos"
+              : undefined
+          }
+          className={`flex items-center gap-3 rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${activeStep === 3
+            ? "border-blue-500 bg-white ring-2 ring-blue-500/25 shadow-sm dark:border-blue-500 dark:bg-slate-800"
+            : "cc-surface-card hover:border-slate-300 dark:hover:border-slate-600"
+            }`}
         >
-          <ClipboardList className="h-4 w-4" />
-          Iniciar corte de caja
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function StoryLine({
-  icon: Icon,
-  label,
-  helper,
-  value,
-  tone,
-  sign = "",
-  onClick,
-}: {
-  icon: typeof Wallet;
-  label: string;
-  helper: string;
-  value: number;
-  tone: "neutral" | "in" | "out" | "reserved" | "strong";
-  sign?: string;
-  onClick?: () => void;
-}) {
-  const toneClass = {
-    neutral: "text-slate-900 bg-slate-100",
-    in: "text-emerald-700 bg-emerald-50",
-    out: "text-orange-700 bg-orange-50",
-    reserved: "text-amber-700 bg-amber-100",
-    strong: "text-slate-950 bg-blue-50",
-  }[tone];
-  const valueClass = {
-    neutral: "text-slate-900",
-    in: "text-emerald-700",
-    out: "text-orange-700",
-    reserved: "text-amber-700",
-    strong: "text-slate-950",
-  }[tone];
-
-  const content = (
-    <>
-      <div className="flex min-w-0 items-start gap-3">
-        <span className={`rounded-lg p-2 ${toneClass}`}>
-          <Icon className="h-4 w-4" />
-        </span>
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-slate-900">{label}</p>
-          <p className="mt-1 text-xs text-slate-500">{helper}</p>
-        </div>
-      </div>
-      <p className={`shrink-0 text-sm font-bold tabular-nums ${valueClass}`}>
-        {sign}
-        {formatCurrency(value)}
-      </p>
-      {onClick && <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />}
-    </>
-  );
-
-  if (onClick) {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className="flex w-full cursor-pointer items-start justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-4 text-left transition hover:border-slate-200 hover:bg-slate-100/70"
-      >
-        {content}
-      </button>
-    );
-  }
-
-  return (
-    <div className="flex items-start justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-4">
-      {content}
-    </div>
-  );
-}
-
-function MiniBreakdown({
-  title,
-  rows,
-}: {
-  title: string;
-  rows: ReadonlyArray<readonly [string, number]>;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-      <h4 className="text-sm font-semibold text-slate-900">{title}</h4>
-      <div className="mt-3 space-y-2">
-        {rows.map(([label, value]) => (
-          <div
-            key={label}
-            className="flex items-center justify-between gap-3 text-sm"
-          >
-            <span className="text-slate-600">{label}</span>
-            <span className="font-semibold text-slate-950 tabular-nums">
-              {formatCurrency(value)}
-            </span>
+          <IconBadge
+            icon={ClipboardCheck}
+            tone={
+              !isReconciliationPending
+                ? hasAnyDifference
+                  ? "amber"
+                  : "mint"
+                : activeStep === 3
+                  ? "blue"
+                  : "neutral"
+            }
+            size="md"
+          />
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">
+              Paso 3
+            </p>
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+              Resumen y cierre
+            </p>
+            <p
+              className={`truncate text-xs font-medium ${isReconciliationPending
+                ? "text-slate-500 dark:text-slate-400"
+                : hasAnyDifference
+                  ? "text-amber-700 dark:text-amber-300"
+                  : "text-emerald-700 dark:text-emerald-400"
+                }`}
+            >
+              {isReconciliationPending
+                ? `Faltan ${missingItems.filter((m) => m.step !== 3).length} por capturar`
+                : "Listo para confirmar"}
+            </p>
           </div>
-        ))}
-      </div>
+        </button>
+      </nav>
+
+      {/* PASO 1: Conteo de Efectivo Físico */}
+      {activeStep === 1 && (
+        <div className="space-y-4">
+          <CashCountForm
+            expectedAvailableCash={story.availableCash}
+            expectedReservedCash={story.reservedCash.total}
+            expectedTotalCash={story.expectedCash}
+            expectedCash2={expectedCash2Balance}
+            pendingWithdrawalsCount={story.reservedCash.movements.length}
+            countedAvailableCash={state.countedAvailableCash}
+            countedReservedCash={state.countedReservedCash}
+            countedCash2={state.countedCash2}
+            onCountedAvailableChange={(val) => {
+              setState((s) => ({ ...s, countedAvailableCash: val }));
+              persistDraftPatch({ countedAvailableCash: val });
+            }}
+            onCountedReservedChange={(val) => {
+              setState((s) => ({ ...s, countedReservedCash: val }));
+              persistDraftPatch({ countedReservedCash: val });
+            }}
+            onCountedCash2Change={(val) => {
+              setState((s) => ({ ...s, countedCash2: val }));
+              persistDraftPatch({ countedCash2: val });
+            }}
+            onSubmitStep={() => {
+              if (canGoToStep2) goToStep(2);
+            }}
+            disabled={isSubmitting || isReadOnlySupport}
+          />
+
+          <div className="cc-surface-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {hasCountedCashValues
+                ? "Efectivo capturado. Presiona Continuar (o Enter) para pasar a Bancos."
+                : "Ingresa el efectivo contado en caja para poder continuar al Paso 2."}
+            </p>
+            <button
+              type="button"
+              onClick={() => goToStep(2)}
+              disabled={!canGoToStep2}
+              className="btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span>Continuar a Bancos</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* PASO 2: Conciliación Bancaria (con auditoría bancaria en modal amplio) */}
+      {activeStep === 2 && (
+        <div className="space-y-4">
+          <BankReconciliationForm
+            bankStories={story.bankStories}
+            countedBanks={state.countedBanks}
+            bankSummaries={bankSummaries}
+            expandedBankId={expandedBankId}
+            onCountedBankChange={(bankId, val) => {
+              const nextBanks = { ...state.countedBanks, [bankId]: val };
+              setState((s) => ({ ...s, countedBanks: nextBanks }));
+
+              const existingSum = bankSummaries[bankId];
+              if (existingSum) {
+                const nextSummaries = {
+                  ...bankSummaries,
+                  [bankId]: recomputeSummaryObservedBalance(existingSum, val),
+                };
+                setBankSummaries(nextSummaries);
+                persistDraftPatch({
+                  countedBanks: nextBanks,
+                  summariesByBank: nextSummaries,
+                });
+              } else {
+                persistDraftPatch({ countedBanks: nextBanks });
+              }
+            }}
+            onOpenBankReconciliation={handleOpenBankReconciliation}
+            onSubmitStep={() => {
+              if (canGoToStep3) goToStep(3);
+            }}
+            disabled={isSubmitting}
+            readOnly={isReadOnlySupport}
+          />
+
+          {/* Modal de Auditoría Bancaria (sin doble scroll y con contexto fijo del banco) */}
+          {expandedBankId &&
+            (!isLoadingBankDetail &&
+              activeBankDetail &&
+              activeBankDetail.bank.id === expandedBankId ? (
+              <BankReconciliationDetailView
+                key={activeBankDetail.bank.id}
+                shiftId={closingShift.id}
+                bankData={activeBankDetail}
+                banksList={story.bankStories.map((b) => {
+                  const diffInfo = bankDifferences.find(
+                    (d) => d.bankId === b.bankId,
+                  );
+                  const movementsCount =
+                    bankSummaries[b.bankId]?.totalMovements ??
+                    b.entries.length + b.outputs.length;
+                  return {
+                    id: b.bankId,
+                    code: b.accountName,
+                    name: b.bankName,
+                    movementsCount,
+                    isCaptured: diffInfo ? !diffInfo.isPending : false,
+                    hasDifference:
+                      diffInfo?.difference !== null &&
+                      diffInfo?.difference !== undefined &&
+                      Math.round(diffInfo.difference * 100) !== 0,
+                  };
+                })}
+                onSelectBank={handleSwitchBankInSubview}
+                initialObservedBalance={
+                  state.countedBanks[activeBankDetail.bank.id] ?? ""
+                }
+                initialVerifications={
+                  bankVerifications[activeBankDetail.bank.id]
+                }
+                onSyncDraft={(draft) => syncBankAuditDraft(draft)}
+                onBackToClosing={handleBackFromAuditSubview}
+                onCorrectOperation={handleCorrectBankOperation}
+                readOnly={isReadOnlySupport}
+              />
+            ) : (
+              <ModalShell
+                title={`Auditar banco · ${story.bankStories.find((b) => b.bankId === expandedBankId)
+                  ?.bankName ?? "Cargando..."
+                  }`}
+                description="Consultando los movimientos bancarios del turno..."
+                maxWidth="2xl"
+                onClose={() => {
+                  latestBankRequestIdRef.current = null;
+                  setExpandedBankId(null);
+                  setActiveBankDetail(null);
+                  setIsLoadingBankDetail(false);
+                  persistDraftPatch({ activeAuditBankId: null });
+                }}
+              >
+                <div className="flex flex-col items-center justify-center gap-3 py-16 text-sm font-semibold text-slate-500 dark:text-slate-400">
+                  <Loader2 className="h-6 w-6 animate-spin text-blue-500" />
+                  <span>
+                    Cargando movimientos de{" "}
+                    {story.bankStories.find((b) => b.bankId === expandedBankId)
+                      ?.bankName ?? "la cuenta"}
+                    ...
+                  </span>
+                </div>
+              </ModalShell>
+            ))}
+
+          <div className="cc-surface-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <button
+              type="button"
+              onClick={() => goToStep(1)}
+              className="btn-secondary inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Volver a Efectivo</span>
+            </button>
+
+            <div className="flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+              {pendingBankNames.length > 0 && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                  Falta capturar saldo de: {pendingBankNames.join(", ")}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => goToStep(3)}
+                disabled={!canGoToStep3}
+                className="btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span>Continuar a Resumen</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PASO 3: Resumen Final, Confirmación y Trazabilidad */}
+      {activeStep === 3 && (
+        <div className="space-y-5">
+          <CommissionProfitCard
+            isOwner={isOwner}
+            total={story.commissionProfit.totalCommissionProfit}
+            depositTotal={story.commissionProfit.depositCommissionProfit}
+            withdrawalTotal={story.commissionProfit.withdrawalCommissionProfit}
+            cashTotal={story.commissionProfit.cashCommissionProfit}
+            bankTotal={story.commissionProfit.bankCommissionProfit}
+            bankBreakdown={story.commissionProfit.bankBreakdown}
+          />
+
+          <CashClosingConfirmationSection
+            expectedCash={story.expectedCash}
+            countedCash={totalCountedCashNumeric}
+            cashDifference={cashDifference}
+            expectedCash2={expectedCash2Balance}
+            countedCash2={countedCash2Numeric}
+            cash2Difference={cash2Difference}
+            bankStories={story.bankStories}
+            countedBanks={state.countedBanks}
+            bankSummaries={bankSummaries}
+            observations={state.observations}
+            onObservationsChange={(val) => {
+              setState((s) => ({ ...s, observations: val }));
+              persistDraftPatch({ observations: val });
+            }}
+            canConfirm={canClose}
+            hasActiveParticipation={hasActiveParticipation}
+            isReadOnlySupport={isReadOnlySupport}
+            responsibleName={closingShift.responsibleUserName}
+            missingItems={missingItems}
+            onGoToStep={goToStep}
+            isActivatingParticipation={isActivatingParticipation}
+            onActivateParticipation={handleActivateParticipationInClosing}
+            isSubmitting={isSubmitting}
+            closeError={closeError}
+            onConfirm={handleConfirm}
+          />
+
+          <div className="flex justify-start">
+            <button
+              type="button"
+              onClick={() => goToStep(2)}
+              className="btn-secondary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Volver a Bancos</span>
+            </button>
+          </div>
+
+          {/* Trazabilidad y línea de tiempo preservadas en desplegable discreto */}
+          <details className="cc-surface-card group p-5 transition">
+            <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-bold text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white">
+              <span>
+                Ver línea de tiempo y detalle de movimientos del turno
+              </span>
+              <span className="text-xs font-semibold text-blue-600 dark:text-sky-400 transition-transform group-open:rotate-180">
+                ▼
+              </span>
+            </summary>
+            <div className="mt-5 space-y-6 border-t border-slate-100 dark:border-slate-700/70 pt-5">
+              <FinancialTimelineCard timeline={story.timeline} />
+            </div>
+          </details>
+        </div>
+      )}
     </div>
   );
-}
-
-function SplitRow({
-  label,
-  value,
-  strong = false,
-}: {
-  label: string;
-  value: number;
-  strong?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 text-sm">
-      <span className="text-slate-600">{label}</span>
-      <span
-        className={`tabular-nums ${strong ? "font-bold text-slate-950" : "font-semibold text-slate-800"
-          }`}
-      >
-        {formatCurrency(value)}
-      </span>
-    </div>
-  );
-}
-
-function TinyTimelineMetric({
-  label,
-  value,
-  className = "text-slate-900",
-}: {
-  label: string;
-  value: string;
-  className?: string;
-}) {
-  return (
-    <div>
-      <p className="text-[11px] text-slate-500">{label}</p>
-      <p className={`mt-1 text-xs font-semibold tabular-nums ${className}`}>
-        {value}
-      </p>
-    </div>
-  );
-}
-
-function getTimelineEventBadge(event: FinancialTimelineEvent): string {
-  if (event.type === "business_fund_income") return "FONDOS · INGRESO";
-  if (event.type === "business_fund_withdrawal") return "FONDOS · EGRESO";
-  if (event.type === "reserved_cash_allocation") return "RETIRO";
-  return event.badge;
-}
-
-function getTimelineEventReference(event: FinancialTimelineEvent): string {
-  if (event.type === "business_fund_income") {
-    return `Ingreso a ${formatTimelineResourceReference(event.description)}`;
-  }
-
-  if (event.type === "business_fund_withdrawal") {
-    return `Retiro de ${formatTimelineResourceReference(event.description)}`;
-  }
-
-  return event.description || event.title;
-}
-
-function formatTimelineResourceReference(resourceName: string): string {
-  if (resourceName.toLowerCase().includes("caja")) {
-    return "Caja";
-  }
-
-  return resourceName;
-}
-
-function getTimelineEventMainAmount(event: FinancialTimelineEvent): string {
-  const amountDetail =
-    event.details.find((detail) =>
-      detail.label.toLowerCase().includes("monto"),
-    ) ?? event.details[0];
-
-  if (amountDetail?.value) {
-    return amountDetail.value;
-  }
-
-  const largestImpact = event.impacts.reduce<FinancialTimelineImpact | null>(
-    (currentLargest, impact) =>
-      !currentLargest ||
-        Math.abs(impact.amount) > Math.abs(currentLargest.amount)
-        ? impact
-        : currentLargest,
-    null,
-  );
-
-  return largestImpact ? formatCurrency(Math.abs(largestImpact.amount)) : "-";
-}
-
-function getTimelineEventDetail(
-  event: FinancialTimelineEvent,
-  labelFragment: string,
-): string | null {
-  const normalizedFragment = labelFragment.toLowerCase();
-  return (
-    event.details.find((detail) =>
-      detail.label.toLowerCase().includes(normalizedFragment),
-    )?.value ?? null
-  );
-}
-
-function getCommissionLocation(commissionInfo?: string): string | null {
-  if (!commissionInfo) return null;
-
-  const locationMatch = commissionInfo.match(/qued\S* en (.+?)\.?$/i);
-  return locationMatch?.[1] ?? null;
-}
-
-function formatTimelineCalendarDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat("es-MX", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  }).format(date);
-}
-
-function formatTimelineTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat("es-MX", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function formatSignedCurrency(value: number): string {
-  if (Number.isNaN(value)) return "—";
-  return value > 0 ? `+${formatCurrency(value)}` : formatCurrency(value);
-}
-
-function formatTimelineDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat("es-MX", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
 }

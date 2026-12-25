@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedOwner } from "@/lib/api-v2/server/auth";
-import { executeV2Rpc } from "@/lib/api-v2/server/db";
+import {
+  buildSafeErrorDetails,
+  requireOwnerOperator,
+} from "@/lib/api-v2/server/auth";
+import { executeV2Rpc, getV2LocalPool } from "@/lib/api-v2/server/db";
+import {
+  consumeRateLimit,
+  getClientIp,
+  resetRateLimit,
+} from "@/lib/api-v2/server/rateLimit";
 import type {
   IncidenceResolutionType,
   ResolveIncidenceParams,
@@ -23,8 +31,14 @@ export async function POST(
   request: Request,
 ): Promise<NextResponse<V2ApiResponse<ResolveIncidenceResult>>> {
   try {
-    // 1. Verificación opcional de sesión de dueño autenticado (para auth.uid())
-    const ownerSession = await getAuthenticatedOwner(request);
+    // 1. Verificación obligatoria de Dueño/Co-Dueño ANTES de cualquier consulta SQL
+    const authCheck = await requireOwnerOperator(request);
+    if (!authCheck.ok) {
+      return authCheck.response as NextResponse<
+        V2ApiResponse<ResolveIncidenceResult>
+      >;
+    }
+    const ownerSession = authCheck.ownerSession;
 
     const body = (await request.json()) as Partial<ResolveIncidenceParams>;
 
@@ -49,8 +63,10 @@ export async function POST(
     const headerToken = request.headers.get("x-terminal-session");
     const sessionToken = headerToken || bodyToken || null;
 
+    const effectiveBusinessId = businessId || ownerSession.businessId;
+
     // 2. Validaciones generales de entrada
-    if (!businessId || !UUID_REGEX.test(businessId)) {
+    if (!effectiveBusinessId || !UUID_REGEX.test(effectiveBusinessId)) {
       return NextResponse.json(
         {
           ok: false,
@@ -61,7 +77,7 @@ export async function POST(
       );
     }
 
-    if (ownerSession && ownerSession.businessId !== businessId) {
+    if (ownerSession.businessId !== effectiveBusinessId) {
       return NextResponse.json(
         {
           ok: false,
@@ -73,7 +89,23 @@ export async function POST(
       );
     }
 
-    if (!workstationId || !UUID_REGEX.test(workstationId)) {
+    let effectiveWorkstationId = workstationId || "";
+
+    if (!effectiveWorkstationId) {
+      const wsRes = await getV2LocalPool().query(
+        `
+        SELECT id
+        FROM public.workstations
+        WHERE business_id = $1 AND is_active = true
+        ORDER BY created_at ASC
+        LIMIT 1;
+        `,
+        [effectiveBusinessId],
+      );
+      effectiveWorkstationId = wsRes.rows[0]?.id ?? "";
+    }
+
+    if (!effectiveWorkstationId || !UUID_REGEX.test(effectiveWorkstationId)) {
       return NextResponse.json(
         {
           ok: false,
@@ -169,7 +201,7 @@ export async function POST(
       );
     }
 
-    // Autenticación de operador / terminal
+    // Autenticación de operador / terminal o dueño autenticado directo en web
     const hasSessionToken = Boolean(sessionToken?.trim());
     const hasOperatorCredentials = Boolean(
       operatorMemberId &&
@@ -177,25 +209,50 @@ export async function POST(
         operatorPin &&
         /^\d{4}$/.test(operatorPin),
     );
+    const hasOwnerWebSession = Boolean(ownerSession?.ownerUserId);
 
-    if (!hasSessionToken && !hasOperatorCredentials) {
+    if (!hasSessionToken && !hasOperatorCredentials && !hasOwnerWebSession) {
       return NextResponse.json(
         {
           ok: false,
           code: "AUTH_REQUIRED",
           message:
-            "Se requiere token de sesión operativo o credenciales de operador (memberId + PIN).",
+            "Se requiere sesión autenticada del dueño, token de sesión operativo o credenciales de operador (memberId + PIN).",
         },
         { status: 401 },
       );
+    }
+
+    const pinRateKey =
+      operatorPin || supervisorPin
+        ? `inc-pin:${effectiveBusinessId}:${operatorMemberId || supervisorMemberId || "anon"}:${getClientIp(request)}`
+        : null;
+    if (pinRateKey) {
+      const rate = consumeRateLimit(pinRateKey, {
+        maxAttempts: 8,
+        windowMs: 5 * 60 * 1000,
+      });
+      if (!rate.allowed) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "RATE_LIMITED",
+            message: `Demasiados intentos de PIN. Intenta nuevamente en ${rate.retryAfterSeconds} segundos.`,
+          },
+          {
+            status: 429,
+            headers: { "Retry-After": String(rate.retryAfterSeconds) },
+          },
+        );
+      }
     }
 
     // 3. Invocar rpc_resolve_incidence
     const result = await executeV2Rpc<ResolveIncidenceResult>(
       "rpc_resolve_incidence",
       [
-        businessId,
-        workstationId,
+        effectiveBusinessId,
+        effectiveWorkstationId,
         idempotencyKey.trim(),
         incidenceId,
         eventType,
@@ -234,6 +291,10 @@ export async function POST(
       return NextResponse.json(result, { status: statusCode });
     }
 
+    if (pinRateKey) {
+      resetRateLimit(pinRateKey);
+    }
+
     return NextResponse.json(result, { status: 200 });
   } catch (error: unknown) {
     const message =
@@ -244,8 +305,11 @@ export async function POST(
       {
         ok: false,
         code: "INTERNAL_SERVER_ERROR",
-        message,
-        details: { raw: String(error) },
+        message:
+          process.env.NODE_ENV === "production"
+            ? "Error interno procesando resolución de incidencia."
+            : message,
+        details: buildSafeErrorDetails(error),
       },
       { status: 500 },
     );

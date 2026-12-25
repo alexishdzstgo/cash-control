@@ -1,3 +1,5 @@
+import { SurfaceCard } from "@/components/system";
+import { ListChecks } from "@/components/system/icons";
 import { Badge } from "@/components/ui/badge";
 import { formatCents } from "@/lib/commission";
 import type { CommissionRule } from "@/types/commission";
@@ -28,10 +30,16 @@ export function CommissionRulesTable({
   );
 
   return (
-    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+    <SurfaceCard
+      title="Rangos configurados"
+      subtitle="Administra los montos de comisión vigentes y su historial de versiones."
+      icon={ListChecks}
+      iconTone="blue"
+      noPadding
+    >
       <div className="overflow-x-auto">
         <table className="w-full min-w-[980px] text-left text-sm">
-          <thead className="bg-slate-100 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-900/60 dark:text-slate-400">
             <tr>
               <th className="px-4 py-3">Desde</th>
               <th className="px-4 py-3">Hasta</th>
@@ -41,24 +49,28 @@ export function CommissionRulesTable({
               <th className="px-4 py-3 text-right">Acciones</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70">
             {sortedRules.map((rule) => {
-              const cannotDelete = rule.hasBeenApplied || Boolean(rule.replacedByRuleId);
+              const cannotDelete =
+                rule.hasBeenApplied || Boolean(rule.replacedByRuleId);
               const deleteReason = rule.hasBeenApplied
                 ? "Esta regla ya fue aplicada a operaciones y debe conservarse para mantener el historial."
                 : "Esta regla forma parte del histórico de versiones y no puede eliminarse.";
 
               return (
-                <tr key={rule.id} className="bg-white hover:bg-slate-50/70">
-                  <td className="px-4 py-3 font-semibold tabular-nums text-slate-900">
+                <tr
+                  key={rule.id}
+                  className="bg-white transition-colors hover:bg-slate-50/70 dark:bg-transparent dark:hover:bg-slate-800/60"
+                >
+                  <td className="px-4 py-3 font-semibold tabular-nums text-slate-900 dark:text-white">
                     {formatCents(rule.minAmountCents)}
                   </td>
-                  <td className="px-4 py-3 font-semibold tabular-nums text-slate-900">
+                  <td className="px-4 py-3 font-semibold tabular-nums text-slate-900 dark:text-white">
                     {rule.maxAmountCents === null
                       ? "Sin límite"
                       : formatCents(rule.maxAmountCents)}
                   </td>
-                  <td className="px-4 py-3 font-semibold tabular-nums text-slate-900">
+                  <td className="px-4 py-3 font-bold tabular-nums text-slate-900 dark:text-white">
                     {formatCents(rule.fixedAmountCents)}
                   </td>
                   <td className="px-4 py-3">
@@ -67,36 +79,55 @@ export function CommissionRulesTable({
                       {rule.replacedByRuleId && (
                         <Badge variant="alert">Reemplazada</Badge>
                       )}
-                      {rule.hasBeenApplied && <Badge variant="info">Utilizada</Badge>}
+                      {rule.hasBeenApplied && (
+                        <Badge variant="info">Utilizada</Badge>
+                      )}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">v{rule.version}</td>
+                  <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
+                    v{rule.version}
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
-                      <ActionButton tone="secondary" onClick={() => onView(rule)}>
+                      <ActionButton
+                        tone="secondary"
+                        onClick={() => onView(rule)}
+                      >
                         Ver detalle
                       </ActionButton>
 
                       {!rule.hasBeenApplied && (
-                        <ActionButton tone="secondary" onClick={() => onEdit(rule)}>
+                        <ActionButton
+                          tone="secondary"
+                          onClick={() => onEdit(rule)}
+                        >
                           Editar
                         </ActionButton>
                       )}
 
                       {rule.hasBeenApplied && rule.status === "active" && (
-                        <ActionButton tone="secondary" onClick={() => onReplace(rule)}>
+                        <ActionButton
+                          tone="secondary"
+                          onClick={() => onReplace(rule)}
+                        >
                           Reemplazar
                         </ActionButton>
                       )}
 
                       {rule.status === "active" && (
-                        <ActionButton tone="warning" onClick={() => onDeactivate(rule)}>
+                        <ActionButton
+                          tone="warning"
+                          onClick={() => onDeactivate(rule)}
+                        >
                           Desactivar
                         </ActionButton>
                       )}
 
                       {rule.status === "inactive" && !rule.hasBeenApplied && (
-                        <ActionButton tone="success" onClick={() => onActivate(rule)}>
+                        <ActionButton
+                          tone="success"
+                          onClick={() => onActivate(rule)}
+                        >
                           Activar
                         </ActionButton>
                       )}
@@ -108,10 +139,15 @@ export function CommissionRulesTable({
                           onClick={() => undefined}
                         >
                           Eliminar
-                          <span className="ml-1 font-normal">No disponible</span>
+                          <span className="ml-1 font-normal">
+                            No disponible
+                          </span>
                         </ActionButton>
                       ) : (
-                        <ActionButton tone="destructive" onClick={() => onDelete(rule)}>
+                        <ActionButton
+                          tone="destructive"
+                          onClick={() => onDelete(rule)}
+                        >
                           Eliminar
                         </ActionButton>
                       )}
@@ -123,7 +159,7 @@ export function CommissionRulesTable({
           </tbody>
         </table>
       </div>
-    </section>
+    </SurfaceCard>
   );
 }
 
@@ -141,15 +177,15 @@ function ActionButton({
   const disabled = tone === "disabled";
   const toneClass = {
     secondary:
-      "border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F1F5F9]",
+      "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700/80 dark:hover:text-white",
     warning:
-      "border-[#F59E0B] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]",
+      "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25",
     success:
-      "border-[#16A34A] bg-emerald-50 text-[#15803D] hover:bg-emerald-100",
+      "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25",
     destructive:
-      "border-red-200 bg-red-50 text-red-700 hover:bg-red-100",
+      "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25",
     disabled:
-      "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400",
+      "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-700/70 dark:bg-slate-800/40 dark:text-slate-500",
   }[tone];
 
   return (
@@ -158,7 +194,7 @@ function ActionButton({
       title={title}
       disabled={disabled}
       onClick={disabled ? undefined : onClick}
-      className={`inline-flex min-h-8 items-center rounded-lg border px-3 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-2 ${toneClass}`}
+      className={`inline-flex min-h-8 items-center rounded-lg border px-3 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${toneClass}`}
     >
       {children}
     </button>
@@ -173,7 +209,7 @@ function StatusBadge({ rule }: { rule: CommissionRule }) {
     return <Badge variant="info">Programada</Badge>;
   }
   if (rule.status === "expired") {
-    return <Badge variant="neutral" className="bg-slate-200 text-slate-800">Vencida</Badge>;
+    return <Badge variant="neutral">Vencida</Badge>;
   }
   return <Badge variant="neutral">Inactiva</Badge>;
 }

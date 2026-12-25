@@ -1,17 +1,27 @@
 "use client";
 
 import { ModalShell } from "@/components/shared/ModalShell";
+import { UserAvatar } from "@/components/shared/UserAvatar";
+import { ArrowRight, ShieldCheck } from "@/components/system/icons";
 import { Button } from "@/components/ui/button";
-import { formatCurrency } from "@/lib/formatters";
-
 import type { TransferSummary } from "@/lib/transferSummary";
+
+export interface TransferTarget {
+  userId: string;
+  userName: string;
+}
 
 interface TransferResponsibilityModalProps {
   isEnding: boolean;
-  selectedParticipant: { userName: string; userId: string } | null | undefined;
-  transferSummary: TransferSummary | null;
+  eligibleUsers?: TransferTarget[];
+  selectedParticipant: TransferTarget | null | undefined;
+  transferSummary?: TransferSummary | null;
   transferPin: string;
   transferError: string;
+  endMyParticipation?: boolean;
+  onEndMyParticipationChange?: (checked: boolean) => void;
+  onSelectUser?: (user: TransferTarget) => void;
+  onClearSelectedUser?: () => void;
   onClose: () => void;
   onPinChange: (pin: string) => void;
   onConfirm: () => void;
@@ -19,18 +29,23 @@ interface TransferResponsibilityModalProps {
 
 export function TransferResponsibilityModal({
   isEnding,
+  eligibleUsers = [],
   selectedParticipant,
-  transferSummary,
+  transferSummary: _transferSummary,
   transferPin,
   transferError,
+  endMyParticipation = false,
+  onEndMyParticipationChange,
+  onSelectUser,
+  onClearSelectedUser,
   onClose,
   onPinChange,
   onConfirm,
 }: TransferResponsibilityModalProps) {
   return (
     <ModalShell
-      title="Transferir responsabilidad"
-      description="Confirma la entrega del turno con el PIN del nuevo responsable."
+      title="Transferir turno"
+      description="Entrega formal de custodia de caja y turno a otro operador."
       onClose={onClose}
       closeOnOverlayClick
       maxWidth="sm"
@@ -45,167 +60,127 @@ export function TransferResponsibilityModal({
           >
             Cancelar
           </button>
-          <Button
-            onClick={onConfirm}
-            disabled={isEnding || transferPin.length !== 4}
-            className="gap-2"
-          >
-            {isEnding ? "Transfiriendo..." : "Aceptar responsabilidad"}
-          </Button>
+          {selectedParticipant && (
+            <Button
+              onClick={onConfirm}
+              disabled={isEnding || transferPin.length !== 4}
+              className="gap-2"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              {isEnding ? "Transfiriendo..." : "Confirmar entrega"}
+            </Button>
+          )}
         </div>
       }
     >
-      {selectedParticipant && (
-        <>
-          {transferSummary ? (
-            <>
-              <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-                <h3 className="text-sm font-semibold text-slate-900 mb-3">
-                  Resumen de entrega
-                </h3>
-
-                <div className="space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Turno:</span>
-                    <span className="font-medium text-slate-900">
-                      {transferSummary.shiftFolio}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Responsable actual:</span>
-                    <span className="font-medium text-slate-900">
-                      {transferSummary.currentResponsibleName}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Nuevo responsable:</span>
-                    <span className="font-medium text-slate-900">
-                      {selectedParticipant.userName}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Hora de entrega:</span>
-                    <span className="font-medium text-slate-900">
-                      {transferSummary.transferTime}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-                <h3 className="text-sm font-semibold text-slate-900 mb-3">
-                  Caja física
-                </h3>
-                <p className="text-lg font-semibold text-slate-900">
-                  {formatCurrency(transferSummary.cashOnHand)}
-                </p>
-              </div>
-
-              <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-                <h3 className="text-sm font-semibold text-slate-900 mb-3">
-                  Saldos bancarios
-                </h3>
-                <div className="space-y-2">
-                  {transferSummary.bankBalances.map((bank) => (
-                    <div
-                      key={bank.bankId}
-                      className="flex justify-between text-sm"
-                    >
-                      <span className="text-slate-600">{bank.bank}</span>
-                      <span className="font-medium text-slate-900">
-                        {formatCurrency(bank.balance)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mb-4 grid grid-cols-2 gap-3">
-                <div className="rounded-lg bg-amber-50 p-3">
-                  <p className="text-xs text-amber-700 mb-1">
-                    Retiros pendientes
-                  </p>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {transferSummary.pendingWithdrawals.count} operaciones
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    {formatCurrency(transferSummary.pendingWithdrawals.total)}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-emerald-50 p-3">
-                  <p className="text-xs text-emerald-700 mb-1">
-                    Depósitos pendientes
-                  </p>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {transferSummary.pendingDeposits.count} operaciones
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    {formatCurrency(transferSummary.pendingDeposits.total)}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-                <h3 className="text-sm font-semibold text-slate-900 mb-2">
-                  Información adicional
-                </h3>
-                <div className="space-y-1 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">
-                      Operaciones corregidas:
-                    </span>
-                    <span className="font-medium text-slate-900">
-                      {transferSummary.editedOperations}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">
-                      Operaciones registradas en el turno:
-                    </span>
-                    <span className="font-medium text-slate-900">
-                      {transferSummary.operationsInShift}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Nuevo responsable
-              </p>
-              <p className="mt-2 text-sm font-semibold text-slate-900">
-                {selectedParticipant.userName} será el nuevo responsable del
-                turno.
-              </p>
-            </div>
-          )}
-
-          <div className="mb-4 rounded-lg border border-blue-200 border-l-4 border-l-[#2563EB] bg-white p-4">
-            <p className="text-sm font-semibold text-slate-900">
-              {selectedParticipant.userName}, ingresa tu PIN para aceptar la
-              responsabilidad de esta estación.
+      {!selectedParticipant ? (
+        <div className="space-y-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Seleccionar nuevo responsable
             </p>
-            <p className="mt-1 text-sm text-slate-500">
-              Confirma que recibes la responsabilidad del turno.
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              Elige al empleado que recibirá la custodia del turno:
             </p>
           </div>
 
-          <div className="mb-4">
+          {eligibleUsers.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+              No hay otros participantes activos en el turno para recibir la
+              responsabilidad.
+            </div>
+          ) : (
+            <div className="max-h-64 space-y-2 overflow-y-auto">
+              {eligibleUsers.map((user) => (
+                <button
+                  key={user.userId}
+                  type="button"
+                  onClick={() => onSelectUser?.(user)}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-brand-primary hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-900/70 dark:hover:border-blue-500 dark:hover:bg-slate-800/80"
+                >
+                  <div className="flex items-center gap-3">
+                    <UserAvatar name={user.userName} size="sm" />
+                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                      {user.userName}
+                    </span>
+                  </div>
+                  <ArrowRight className="h-4 w-4 text-slate-400" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between rounded-xl border border-blue-100 bg-blue-50/50 p-3 dark:border-blue-500/30 dark:bg-blue-500/10">
+            <div className="flex items-center gap-3">
+              <UserAvatar name={selectedParticipant.userName} size="md" />
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                  Receptor del turno
+                </p>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {selectedParticipant.userName}
+                </p>
+              </div>
+            </div>
+            {eligibleUsers.length > 1 && onClearSelectedUser && (
+              <button
+                type="button"
+                onClick={onClearSelectedUser}
+                disabled={isEnding}
+                className="text-xs font-medium text-blue-600 hover:underline disabled:opacity-60 dark:text-blue-400"
+              >
+                Cambiar
+              </button>
+            )}
+          </div>
+
+          <div className="cc-panel-inset rounded-xl p-4 text-center">
+            <p className="mb-2 text-sm font-medium text-slate-700 dark:text-slate-200">
+              {selectedParticipant.userName}, ingresa tu PIN de 4 dígitos para
+              confirmar la recepción del turno:
+            </p>
             <input
               type="password"
               maxLength={4}
               value={transferPin}
               onChange={(e) => onPinChange(e.target.value)}
-              placeholder="PIN del receptor"
-              className="field-input text-center text-2xl tracking-widest"
+              placeholder="••••"
+              className="field-input mx-auto w-36 py-2 text-center font-mono text-3xl tracking-[0.4em]"
             />
+            <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+              Este PIN solo actualiza quién es el responsable del turno; no
+              inicia sesión ni cambia la cuenta actual.
+            </p>
           </div>
 
-          {transferError && (
-            <p className="mb-4 text-sm text-red-600">{transferError}</p>
+          {onEndMyParticipationChange && (
+            <label className="cc-panel-inset flex cursor-pointer items-start gap-3 rounded-xl p-3 transition hover:bg-slate-50 dark:hover:bg-slate-800/70">
+              <input
+                type="checkbox"
+                checked={endMyParticipation}
+                onChange={(e) => onEndMyParticipationChange(e.target.checked)}
+                disabled={isEnding}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-primary focus:ring-brand-primary dark:border-slate-600"
+              />
+              <span className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                <strong className="block font-semibold text-slate-900 dark:text-slate-100">
+                  Finalizar también mi participación al transferir
+                </strong>
+                {endMyParticipation
+                  ? "Al confirmar, saldrás del turno y tu sesión se cerrará para que el siguiente operador acceda."
+                  : "Si no marcas esta opción, seguirás en tu sesión actual como participante de apoyo."}
+              </span>
+            </label>
           )}
-        </>
+
+          {transferError && (
+            <p className="text-center text-sm font-medium text-red-600 dark:text-red-400">
+              {transferError}
+            </p>
+          )}
+        </div>
       )}
     </ModalShell>
   );

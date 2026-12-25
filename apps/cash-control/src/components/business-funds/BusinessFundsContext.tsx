@@ -3,6 +3,7 @@
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -18,12 +19,15 @@ import { useMockSession } from "@/components/session/MockSessionContext";
 import { useShift } from "@/components/shifts/ShiftContext";
 import { getBankLabel } from "@/config/banks";
 import {
-  applyAdministrativeCorrection,
-  applyAdministrativeMovement,
   getAdministrativeResources,
-  validateAdministrativeWithdrawal,
+  mapV2AdministrativeMovement,
 } from "@/lib/administrativeMovements";
 import { v2Client } from "@/lib/api-v2/client";
+import { generateIdempotencyKey } from "@/lib/api-v2/idempotency";
+import type {
+  AdministrativeMovementCategory,
+  OtherMovementItem,
+} from "@/lib/api-v2/types";
 import {
   calculateCommission,
   centsToPesos,
@@ -36,7 +40,6 @@ import {
 } from "@/lib/correctionPermissions";
 import {
   applyOperationFinancialDelta,
-  applyOperationFinancialImpact,
   getOperationCorrectionSnapshot,
   getWithdrawalCashDeliveryAmount,
   normalizeWithdrawalBankReference,
@@ -53,6 +56,7 @@ import type {
 import type {
   BankAccountBalance,
   CashBalance,
+  CashReserveBalance,
   ReservedOperation,
 } from "@/types/balance";
 import type {
@@ -62,15 +66,20 @@ import type {
 } from "@/types/commission";
 import type { Operation, OperationCorrection } from "@/types/operation";
 import type { WithdrawalCommissionMode } from "@/types/withdrawal";
-import { initialAdministrativeMovements } from "./businessFundsMockData";
 
-type RegisterAdministrativeMovementInput = {
-  movementType: AdministrativeMovementType;
-  resourceId: string;
+export type RegisterAdministrativeMovementInput = {
+  v2Category?: AdministrativeMovementCategory;
+  movementType?: AdministrativeMovementType;
+  resourceId?: string;
+  originResourceId?: string | null;
+  destinationResourceId?: string | null;
   amountCents: number;
   explanation?: string;
   createdByUserId: string;
   createdByUserName: string;
+  businessId?: string;
+  workstationId?: string;
+  sessionToken?: string | null;
 };
 type CorrectAdministrativeMovementInput = CorrectionActor & {
   movementId: string;
@@ -101,11 +110,14 @@ type CorrectClientOperationInput = CorrectionActor & {
 
 type BusinessFundsContextValue = {
   cash: CashBalance;
+  cashReserve: CashReserveBalance;
   banks: BankAccountBalance[];
   operations: Operation[];
   movements: AdministrativeMovement[];
+  otherMovements: OtherMovementItem[];
   resetVersion: number;
   resources: ReturnType<typeof getAdministrativeResources>;
+  addOperation: (operation: Operation) => void;
   registerClientOperation: (operation: Operation) => Promise<{
     success: boolean;
     operation?: Operation;
@@ -168,8 +180,15 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
 
   const { rules: commissionRules } = useCommissionRules();
   const [cash, setCash] = useState<CashBalance>(() => buildInitialZeroCash());
+  const [cashReserve, setCashReserve] = useState<CashReserveBalance>(() => ({
+    id: "",
+    code: "CASH-RESERVE",
+    name: "Caja 2",
+    balance: 0,
+  }));
   const [banks, setBanks] = useState<BankAccountBalance[]>([]);
   const [movements, setMovements] = useState<AdministrativeMovement[]>([]);
+  const [otherMovements, setOtherMovements] = useState<OtherMovementItem[]>([]);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [resetVersion, setResetVersion] = useState(0);
 
@@ -179,20 +198,42 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
   const deliverySession = useRef({ authenticatedUser, participants });
   deliverySession.current = { authenticatedUser, participants };
 
-  async function refreshFinancialData() {
+  const refreshFinancialData = useCallback(async () => {
     try {
       // 1. Priorizar recursos de tesorería del Núcleo v2 (PostgreSQL local)
       try {
         const treasuryRes = await v2Client.getTreasuryResources();
         if (treasuryRes.ok && treasuryRes.data && treasuryRes.data.length > 0) {
-          const cashBox = treasuryRes.data.find((r) => r.type === "cash_box");
+          const cashBox =
+            treasuryRes.data.find(
+              (r) => r.type === "cash_box" && r.code !== "CASH-RESERVE",
+            ) ?? treasuryRes.data.find((r) => r.type === "cash_box");
           if (cashBox) {
             setCash((current) => ({
               ...current,
               id: cashBox.id,
-              name: cashBox.name,
+              name: cashBox.name || "Caja 1",
               physicalBalance: cashBox.currentBalancePesos,
             }));
+          }
+
+          const reserveBox = treasuryRes.data.find(
+            (r) => r.type === "cash_box" && r.code === "CASH-RESERVE",
+          );
+          if (reserveBox) {
+            setCashReserve({
+              id: reserveBox.id,
+              code: reserveBox.code,
+              name: reserveBox.name || "Caja 2",
+              balance: reserveBox.currentBalancePesos,
+            });
+          } else {
+            setCashReserve({
+              id: "",
+              code: "CASH-RESERVE",
+              name: "Caja 2",
+              balance: 0,
+            });
           }
 
           const bankAccounts = treasuryRes.data.filter(
@@ -217,57 +258,56 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
         console.warn("No se pudieron cargar recursos v2:", v2Err);
       }
 
-      const [movesRes, opsRes] = await Promise.all([
-        fetch(`/api/movements?t=${Date.now()}`).catch(() => null),
-        fetch(`/api/operations?t=${Date.now()}`).catch(() => null),
+      const [v2MovesRes, v2OpsRes, v2OtherRes] = await Promise.all([
+        v2Client.getAdministrativeMovements({ limit: 300 }).catch(() => null),
+        v2Client.getOperations({ limit: 500 }).catch(() => null),
+        v2Client.getOtherMovements({ limit: 300 }).catch(() => null),
       ]);
 
-      if (movesRes?.ok) {
-        const movesData = await movesRes.json();
-        if (movesData.ok) {
-          setMovements(movesData.movements);
-        }
+      if (v2MovesRes?.ok && Array.isArray(v2MovesRes.data)) {
+        setMovements(v2MovesRes.data.map(mapV2AdministrativeMovement));
       }
 
-      let reservedDocs: ReservedOperation[] = [];
+      if (v2OtherRes?.ok && Array.isArray(v2OtherRes.data)) {
+        setOtherMovements(v2OtherRes.data);
+      }
 
-      if (opsRes?.ok) {
-        const opsData = await opsRes.json();
-        if (opsData.ok) {
-          setOperations(opsData.operations);
+      const reservedDocs: ReservedOperation[] = [];
 
-          opsData.operations.forEach((op: Operation) => {
-            if (op.status === "pendiente" && op.type === "retiro") {
-              reservedDocs.push({
-                id: op.id,
-                folio: op.bankFolio,
-                type: "retiro",
-                customerName: op.receiverName || op.bankFolio,
-                amount: getWithdrawalCashDeliveryAmount(op),
-                registeredAt: op.createdAt,
-                registeredBy: op.createdBy,
-                status: "pending",
-              });
-            }
-          });
-          setCash((current) => ({
-            ...current,
-            reservedOperations: reservedDocs,
-          }));
-        }
+      if (v2OpsRes?.ok && Array.isArray(v2OpsRes.data)) {
+        setOperations(v2OpsRes.data);
+
+        v2OpsRes.data.forEach((op: Operation) => {
+          if (op.status === "pendiente" && op.type === "retiro") {
+            reservedDocs.push({
+              id: op.id,
+              folio: op.bankFolio,
+              type: "retiro",
+              customerName: op.receiverName || op.bankFolio,
+              amount: getWithdrawalCashDeliveryAmount(op),
+              registeredAt: op.createdAt,
+              registeredBy: op.createdBy,
+              status: "pending",
+            });
+          }
+        });
+        setCash((current) => ({
+          ...current,
+          reservedOperations: reservedDocs,
+        }));
       }
     } catch (e) {
       console.error("Failed to refresh financial data", e);
     }
-  }
+  }, []);
 
   useEffect(() => {
     refreshFinancialData();
-  }, []);
+  }, [refreshFinancialData]);
 
   const resources = useMemo(
-    () => getAdministrativeResources(cash, banks),
-    [cash, banks],
+    () => getAdministrativeResources(cash, banks, cashReserve),
+    [cash, banks, cashReserve],
   );
 
   async function registerMovement(
@@ -277,57 +317,110 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     movement?: AdministrativeMovement;
     error?: string;
   }> {
-    const currentShift = getCurrentShift();
-    if (!currentShift)
-      return { success: false, error: "No hay un turno abierto." };
-    const resource = resources.find((item) => item.id === input.resourceId);
-    if (!resource) return { success: false, error: "Recurso no disponible." };
+    const category: AdministrativeMovementCategory =
+      input.v2Category ??
+      (input.movementType === "income" ? "funding_in" : "expense_out");
 
-    const validation = validateAdministrativeWithdrawal({
-      movementType: input.movementType,
-      resource,
-      amountCents: input.amountCents,
-    });
-    if (validation) return { success: false, error: validation };
+    const originResourceId =
+      category === "transfer_internal" ||
+      category === "expense_out" ||
+      category === "owner_drawing_withdrawal"
+        ? (input.originResourceId ?? input.resourceId ?? null)
+        : null;
 
-    const balanceAfterCents =
-      resource.realBalanceCents +
-      (input.movementType === "income"
-        ? input.amountCents
-        : -input.amountCents);
+    const destinationResourceId =
+      category === "transfer_internal" ||
+      category === "funding_in" ||
+      category === "owner_capital_injection"
+        ? (input.destinationResourceId ?? input.resourceId ?? null)
+        : null;
 
-    const payload = {
-      movementType: input.movementType,
-      resourceType: resource.type,
-      resourceId: resource.id,
-      resourceName: resource.name,
-      amountCents: input.amountCents,
-      balanceBeforeCents: resource.realBalanceCents,
-      balanceAfterCents,
-      explanation: input.explanation?.trim() || undefined,
-      createdByUserId: input.createdByUserId,
-      createdByUserName: input.createdByUserName,
-      shiftId: currentShift.id,
-      status: "active",
-      isEdited: false,
-    };
+    if (input.amountCents <= 0) {
+      return { success: false, error: "El monto debe ser mayor que cero." };
+    }
+
+    if (originResourceId) {
+      const originRes = resources.find((item) => item.id === originResourceId);
+      if (!originRes) {
+        return { success: false, error: "Recurso de origen no disponible." };
+      }
+      if (input.amountCents > originRes.availableCents) {
+        return {
+          success: false,
+          error: `No hay fondos disponibles suficientes en ${originRes.name} para realizar este movimiento.`,
+        };
+      }
+    }
+
+    if (destinationResourceId) {
+      const destRes = resources.find(
+        (item) => item.id === destinationResourceId,
+      );
+      if (!destRes) {
+        return { success: false, error: "Recurso de destino no disponible." };
+      }
+    }
+
+    if (
+      category === "transfer_internal" &&
+      originResourceId &&
+      destinationResourceId &&
+      originResourceId === destinationResourceId
+    ) {
+      return {
+        success: false,
+        error: "El recurso de origen y destino deben ser distintos.",
+      };
+    }
 
     try {
-      const resp = await fetch("/api/movements", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      const idempotencyKey = `adm-${generateIdempotencyKey()}`;
+      const res = await v2Client.registerAdministrativeMovement({
+        businessId: input.businessId,
+        workstationId: input.workstationId,
+        idempotencyKey,
+        category,
+        amountCents: input.amountCents,
+        originResourceId,
+        destinationResourceId,
+        sessionToken: input.sessionToken ?? null,
+        operatorMemberId: input.createdByUserId || null,
+        notes: input.explanation?.trim() || null,
       });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) {
-        return { success: false, error: data.error || "Falla en conexión." };
+
+      if (!res.ok) {
+        return {
+          success: false,
+          error: res.message || "No fue posible registrar el movimiento.",
+        };
       }
 
-      const movement = data.movement as AdministrativeMovement;
       await refreshFinancialData();
-      return { success: true, movement };
-    } catch (err) {
-      return { success: false, error: "Falla de conectividad de red." };
+      return { success: true };
+    } catch (error: unknown) {
+      return {
+        success: false,
+        error:
+          error instanceof Error && error.message
+            ? `No se pudo completar el movimiento: ${error.message}`
+            : "Falla de conectividad de red.",
+      };
+    }
+  }
+
+  const addOperation = useCallback((op: Operation) => {
+    setOperations((prev) => [op, ...prev.filter((item) => item.id !== op.id)]);
+  }, []);
+
+  function readStoredTerminalToken(): string | null {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem("cash_control_v2_terminal_session");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { token?: string };
+      return parsed.token || null;
+    } catch {
+      return null;
     }
   }
 
@@ -345,7 +438,6 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
       id: "",
     };
 
-    // We pass operationInput without ID just to calculate validity
     const validation = validateOperationFinancialImpact({
       cash,
       banks,
@@ -354,19 +446,56 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     if (validation) return { success: false, error: validation };
 
     try {
-      const resp = await fetch("/api/operations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(operationInput),
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) return { success: false, error: data.error };
+      if (input.type === "retiro" && input.status === "pendiente") {
+        if (!input.bankResourceId) {
+          return { success: false, error: "Selecciona el banco de recepción." };
+        }
+        if (!cash.id) {
+          return {
+            success: false,
+            error: "No se encontró la caja física activa en tesorería.",
+          };
+        }
 
-      const operation = data.operation as Operation;
-      await refreshFinancialData();
+        const res = await v2Client.registerPendingWithdrawal({
+          idempotencyKey: `pend-wit-${generateIdempotencyKey()}`,
+          amountCents: pesosToCents(input.amount),
+          sourceBankResourceId: input.bankResourceId,
+          destinationCashResourceId: cash.id,
+          bankFolio: input.bankFolio,
+          pendingReason: input.pendingReason || "other",
+          pendingReasonDetails: input.pendingReasonDetails ?? null,
+          notes: input.observations ?? null,
+          sessionToken: readStoredTerminalToken(),
+          operatorMemberId:
+            input.createdByUserId ||
+            deliverySession.current.authenticatedUser?.userId ||
+            null,
+        });
 
-      return { success: true, operation };
-    } catch (err) {
+        if (!res.ok) {
+          return {
+            success: false,
+            error: res.message || "No se pudo registrar el retiro pendiente.",
+          };
+        }
+
+        await refreshFinancialData();
+        return {
+          success: true,
+          operation: {
+            ...operationInput,
+            id: res.data.operation_id,
+          },
+        };
+      }
+
+      return {
+        success: false,
+        error:
+          "Las operaciones completadas deben registrarse mediante el núcleo financiero V2.",
+      };
+    } catch {
       return { success: false, error: "Falla de red en backend." };
     }
   }
@@ -376,11 +505,12 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     return Boolean(
       getCurrentShift()?.status === "open" &&
         actor &&
-        participants.some(
-          (participant) =>
-            participant.userId === actor.userId &&
-            participant.status === "active",
-        ),
+        (actor.systemRole === "owner" ||
+          participants.some(
+            (participant) =>
+              participant.userId === actor.userId &&
+              participant.status === "active",
+          )),
     );
   }
 
@@ -434,8 +564,6 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     }
 
     const amountToDeliver = input.customerCashReceived;
-    const cashCommission =
-      input.commissionMode === "cash" ? input.commissionAmount : 0;
     const bankCommission =
       input.commissionMode === "deposited" ? input.commissionAmount : 0;
 
@@ -453,45 +581,40 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
       return { success: false, error: "Banco receptor no disponible." };
     }
 
-    const payload = {
-      status: "entregado",
-      receiverName,
-      commission: input.commissionAmount,
-      total: input.bankMovementAmount,
-      appliedCommissionSnapshot: input.appliedCommissionSnapshot,
-      commissionLocation:
-        input.commissionMode === "deposited" ? "bank" : "cash",
-      commissionStatus: "realized",
-      withdrawalCommissionMode: input.commissionMode,
-      customerCashReceived: amountToDeliver,
-      bankMovementAmount: input.bankMovementAmount,
-      editedAt: new Date().toISOString(),
-      editedBy: actor.userName,
-      pendingDelivery: {
-        deliveredAt: new Date().toISOString(),
-        deliveredBy: actor.userName,
-        deliveredByUserId: actor.userId,
-        shiftId: currentShift.id,
-      },
-    };
-
     try {
-      const resp = await fetch(`/api/operations/${original.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      const res = await v2Client.deliverPendingWithdrawal({
+        idempotencyKey: `deliv-wit-${generateIdempotencyKey()}`,
+        operationId: original.id,
+        receiverName,
+        commissionMode: input.commissionMode,
+        commissionOverrideCents: pesosToCents(input.commissionAmount),
+        sessionToken: readStoredTerminalToken(),
+        operatorMemberId: actor.userId,
       });
 
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) {
-        return { success: false, error: data.error };
+      if (!res.ok) {
+        return {
+          success: false,
+          error: res.message || "No se pudo entregar el retiro pendiente.",
+        };
       }
 
-      const deliveredOperation = data.operation as Operation;
       await refreshFinancialData();
 
-      return { success: true, operation: deliveredOperation };
-    } catch (e) {
+      return {
+        success: true,
+        operation: {
+          ...original,
+          status: "entregado",
+          receiverName,
+          commission: input.commissionAmount,
+          total: input.bankMovementAmount,
+          withdrawalCommissionMode: input.commissionMode,
+          customerCashReceived: amountToDeliver,
+          bankMovementAmount: input.bankMovementAmount,
+        },
+      };
+    } catch {
       return { success: false, error: "Error de conexión." };
     }
   }
@@ -506,7 +629,6 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     const reason = input.reason.trim();
     const note = input.note.trim();
     const reference = input.reference?.trim();
-    const createdBy = input.createdBy.trim() || "Usuario no disponible";
 
     if (!reason) {
       return {
@@ -526,35 +648,27 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
       return { success: false, error: "Operación no encontrada." };
     }
 
-    const clarification = {
-      id: `op-clarification-${Date.now()}-${crypto.randomUUID()}`,
-      shiftId: getCurrentShift()?.id,
-      reason,
-      note,
-      reference: reference || undefined,
-      createdAt: new Date().toISOString(),
-      createdBy,
-    };
-
-    const payload = {
-      clarifications: [clarification, ...(original.clarifications ?? [])],
-    };
-
     try {
-      const resp = await fetch(`/api/operations/${original.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      const res = await v2Client.addOperationClarification({
+        operationId: original.id,
+        reason,
+        note,
+        reference: reference || null,
+        operatorMemberId:
+          deliverySession.current.authenticatedUser?.userId || null,
+        shiftId: getCurrentShift()?.id || null,
       });
 
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) return { success: false, error: data.error };
+      if (!res.ok) {
+        return {
+          success: false,
+          error: res.message || "No se pudo registrar la aclaración.",
+        };
+      }
 
-      const clarifiedOperation = data.operation as Operation;
       await refreshFinancialData();
-
-      return { success: true, operation: clarifiedOperation };
-    } catch (e) {
+      return { success: true, operation: original };
+    } catch {
       return { success: false, error: "Error de red al registrar aclaración." };
     }
   }
@@ -688,7 +802,7 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
       corrected = {
         ...corrected,
         bankResourceId,
-        bankFrom: "Caja fisica",
+        bankFrom: "Caja física",
         bankTo: getBankLabel(latestBanks.current, bankResourceId),
         destinationAccountLast4,
         destinationReference: `**** ${destinationAccountLast4}`,
@@ -742,7 +856,7 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
         bankFolio,
         bankResourceId,
         bankFrom: getBankLabel(latestBanks.current, bankResourceId),
-        bankTo: "Caja fisica",
+        bankTo: "Caja física",
       };
 
       if (original.status === "pendiente") {
@@ -830,7 +944,7 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     }
 
     const correction: OperationCorrection = {
-      id: `op-correction-${Date.now()}-${crypto.randomUUID()}`,
+      id: `op-correction-${Date.now()}-${generateIdempotencyKey()}`,
       shiftId: getCurrentShift()?.id,
       reason,
       createdAt: now,
@@ -847,111 +961,81 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
       corrections: [correction, ...(original.corrections ?? [])],
     };
 
-    try {
-      const resp = await fetch(`/api/operations/${original.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(correctedOperation),
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) return { success: false, error: data.error };
+    if (original.status === "pendiente") {
+      return {
+        success: false,
+        error:
+          "En V2 los retiros pendientes se corrigen una vez entregados o mediante una aclaración operativa.",
+      };
+    }
 
-      const validatedOperation = data.operation as Operation;
+    const targetBankId = corrected.bankResourceId ?? original.bankResourceId;
+    if (!targetBankId || !cash.id) {
+      return {
+        success: false,
+        error:
+          "No se pudieron identificar los recursos de tesorería para la corrección.",
+      };
+    }
+
+    const replacementSourceResourceId =
+      original.type === "deposito" ? cash.id : targetBankId;
+    const replacementDestinationResourceId =
+      original.type === "deposito" ? targetBankId : cash.id;
+
+    try {
+      const res = await v2Client.correctOperation({
+        idempotencyKey: `corr-op-${generateIdempotencyKey()}`,
+        originalOperationId: original.id,
+        reason,
+        replacementAmountCents: pesosToCents(corrected.amount),
+        replacementSourceResourceId,
+        replacementDestinationResourceId,
+        replacementSenderName:
+          corrected.senderName?.trim() || original.senderName || "Cliente",
+        replacementReceiverName:
+          corrected.receiverName?.trim() || original.receiverName || "Cliente",
+        replacementCustomerAccountRef:
+          corrected.destinationAccountLast4 ||
+          corrected.destinationReference ||
+          null,
+        replacementBankFolio: corrected.bankFolio || null,
+        replacementCommissionOverrideCents: pesosToCents(corrected.commission),
+        sessionToken: readStoredTerminalToken(),
+        operatorMemberId: input.actorUserId || null,
+      });
+
+      if (!res.ok) {
+        return {
+          success: false,
+          error: res.message || "No se pudo registrar la corrección contable.",
+        };
+      }
+
       await refreshFinancialData();
 
       return {
         success: true,
-        operation: validatedOperation,
+        operation: correctedOperation,
         correction,
       };
-    } catch (e) {
+    } catch {
       return { success: false, error: "Error de red al registrar corrección." };
     }
   }
 
   async function correctMovement(
-    input: CorrectAdministrativeMovementInput,
+    _input: CorrectAdministrativeMovementInput,
   ): Promise<{
     success: boolean;
     movement?: AdministrativeMovement;
     error?: string;
   }> {
-    if (!input.editReason.trim()) {
-      return {
-        success: false,
-        error: "El motivo de corrección es obligatorio.",
-      };
-    }
-
-    const original = movements.find(
-      (movement) => movement.id === input.movementId,
-    );
-    if (!original)
-      return { success: false, error: "Movimiento no encontrado." };
-    const activeShift = getCurrentShift();
-
-    if (!activeShift || original.shiftId !== activeShift.id) {
-      return {
-        success: false,
-        error:
-          "Este movimiento pertenece a un turno cerrado y ya no puede corregirse.",
-      };
-    }
-
-    if (!canCorrectRecord(original, input)) {
-      return {
-        success: false,
-        error: "No tienes permiso para corregir este movimiento.",
-      };
-    }
-    const resource = resources.find((item) => item.id === input.resourceId);
-    if (!resource) return { success: false, error: "Recurso no disponible." };
-
-    const corrected: AdministrativeMovement = {
-      ...original,
-      movementType: input.movementType,
-      resourceType: resource.type,
-      resourceId: resource.id,
-      resourceName: resource.name,
-      amountCents: input.amountCents,
-      explanation: input.explanation?.trim() || undefined,
-      status: "corrected",
-      isEdited: true,
-      editedAt: new Date().toISOString(),
-      editedByUserId: input.actorUserId,
-      editedByUserName: input.actorUserName,
-      editReason: input.editReason.trim(),
-      registeredResourceName:
-        original.registeredResourceName ?? original.resourceName,
-      previousAmountCents: original.amountCents,
-      previousResourceId: original.resourceId,
-      previousResourceName: original.resourceName,
-      previousMovementType: original.movementType,
+    return {
+      success: false,
+      error:
+        "En el núcleo contable V2 los movimientos administrativos son inmutables. Para compensar un error, registra un contra-movimiento desde Nuevo movimiento.",
     };
-    const nextBalances = applyAdministrativeCorrection({
-      cash,
-      banks,
-      original,
-      corrected,
-    });
-    if (nextBalances.error)
-      return { success: false, error: nextBalances.error };
-    corrected.correctionBalances = nextBalances.preview;
-    try {
-      const resp = await fetch(`/api/movements/${original.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(corrected),
-      });
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) return { success: false, error: data.error };
-
-      const validatedMovement = data.movement as AdministrativeMovement;
-      await refreshFinancialData();
-      return { success: true, movement: validatedMovement };
-    } catch (e) {
-      return { success: false, error: "Error de conexión al corregir." };
-    }
   }
 
   function validateReconciliation(input: ShiftReconciliationInput) {
@@ -989,8 +1073,15 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     resetShifts();
 
     setCash(buildInitialZeroCash());
+    setCashReserve({
+      id: "",
+      code: "CASH-RESERVE",
+      name: "Caja 2",
+      balance: 0,
+    });
     setBanks(buildInitialZeroBanks());
     setMovements([]);
+    setOtherMovements([]);
     setOperations([]);
     setResetVersion((current) => current + 1);
   }
@@ -999,11 +1090,14 @@ export function BusinessFundsProvider({ children }: { children: ReactNode }) {
     <BusinessFundsContext.Provider
       value={{
         cash,
+        cashReserve,
         banks,
         operations,
         movements,
+        otherMovements,
         resetVersion,
         resources,
+        addOperation,
         registerClientOperation,
         canDeliverPendingWithdrawal,
         deliverPendingWithdrawal,

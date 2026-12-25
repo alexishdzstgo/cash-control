@@ -8,6 +8,15 @@ export type ShiftParticipantStatus = "active" | "left";
 
 export type ShiftStatus = "open" | "closed";
 
+export type ShiftClosingCommissions = {
+  total: number;
+  cash: number;
+  bank: number;
+  deposits: number;
+  withdrawals: number;
+  operationsCount?: number;
+};
+
 export type ShiftClosing = {
   status: "balanced" | "shortage" | "surplus";
   closedAt: string;
@@ -17,6 +26,8 @@ export type ShiftClosing = {
   countedCashPhysical: number;
   expectedReservedCash: number;
   countedReservedCash: number;
+  expectedCash2?: number;
+  countedCash2?: number;
   banks: Array<{
     bankId: string;
     bankName: string;
@@ -25,6 +36,7 @@ export type ShiftClosing = {
     difference: number;
   }>;
   totalDifference: number;
+  commissions?: ShiftClosingCommissions;
   observations?: string;
 };
 
@@ -47,6 +59,7 @@ export type Shift = {
   openedAt: string;
   closedAt?: string;
   closing?: ShiftClosing;
+  commissions?: ShiftClosingCommissions;
   responsibleUserId: string;
   responsibleUserName: string;
   openingBalances: {

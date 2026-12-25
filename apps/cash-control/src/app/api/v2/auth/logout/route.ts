@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { OWNER_SESSION_COOKIE } from "@/lib/api-v2/server/auth";
+import {
+  OPERATOR_SESSION_COOKIE,
+  OWNER_SESSION_COOKIE,
+} from "@/lib/api-v2/server/auth";
 import type { V2ApiResponse } from "@/lib/api-v2/types";
 
 export async function POST(): Promise<
@@ -13,15 +16,17 @@ export async function POST(): Promise<
     { status: 200 },
   );
 
-  response.cookies.set({
-    name: OWNER_SESSION_COOKIE,
-    value: "",
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  for (const cookieName of [OWNER_SESSION_COOKIE, OPERATOR_SESSION_COOKIE]) {
+    response.cookies.set({
+      name: cookieName,
+      value: "",
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+    });
+  }
 
   return response;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { SurfaceCard, SystemIcons } from "@/components/system";
 import { Button } from "@/components/ui/button";
 import type { ShiftParticipant, ShiftViewModel } from "@/types/shift";
 import { ShiftParticipantCard } from "./ShiftParticipantCard";
@@ -30,36 +31,38 @@ export function ShiftParticipants({
     (p) => p.status === "left",
   );
 
-  return (
-    <div className="rounded-xl border border-brand-border bg-white p-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="text-lg font-semibold text-slate-900">
-            Participantes
-          </h3>
-          <p className="mt-1 text-sm text-slate-500">
-            {activeParticipants.length} activo
-            {activeParticipants.length !== 1 ? "s" : ""}
-            {leftParticipants.length > 0 &&
-              ` · ${leftParticipants.length} retirado${leftParticipants.length !== 1 ? "s" : ""}`}
-          </p>
-        </div>
+  const subtitle = `${activeParticipants.length} activo${
+    activeParticipants.length !== 1 ? "s" : ""
+  }${
+    leftParticipants.length > 0
+      ? ` · ${leftParticipants.length} retirado${
+          leftParticipants.length !== 1 ? "s" : ""
+        }`
+      : ""
+  }`;
 
-        {canAddParticipants && (
-          <Button variant="outline" onClick={onAddParticipant}>
+  return (
+    <SurfaceCard
+      title="Participantes"
+      subtitle={subtitle}
+      icon={SystemIcons.users}
+      iconTone="violet"
+      action={
+        canAddParticipants ? (
+          <Button variant="outline" size="sm" onClick={onAddParticipant}>
             Agregar participante
           </Button>
-        )}
-      </div>
-
+        ) : undefined
+      }
+    >
       {activeParticipants.length === 0 ? (
-        <div className="mt-4 rounded-lg border border-dashed border-slate-300 p-8 text-center">
-          <p className="text-sm text-slate-500">
+        <div className="rounded-xl border border-dashed border-[var(--border)] p-8 text-center">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
             No hay participantes activos en este turno.
           </p>
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="space-y-3">
           {activeParticipants.map((participant) => (
             <ShiftParticipantCard
               key={participant.id}
@@ -82,8 +85,8 @@ export function ShiftParticipants({
       )}
 
       {leftParticipants.length > 0 && (
-        <div className="mt-6">
-          <h4 className="mb-3 text-sm font-medium text-slate-500">
+        <div className="mt-6 border-t border-[var(--border)] pt-4">
+          <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Participantes retirados
           </h4>
           <div className="space-y-3">
@@ -99,6 +102,6 @@ export function ShiftParticipants({
           </div>
         </div>
       )}
-    </div>
+    </SurfaceCard>
   );
 }

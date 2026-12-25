@@ -1,4 +1,5 @@
-import { Landmark, Wallet } from "lucide-react";
+import { IconBadge } from "@/components/system";
+import { Landmark, Wallet } from "@/components/system/icons";
 import type { FinancialResourceView } from "@/lib/financialAlerts";
 import { formatCurrency } from "@/lib/formatters";
 import { alertToneStyles } from "./alertToneStyles";
@@ -13,16 +14,19 @@ const statusConfig = {
     label: "Saldo saludable",
     badgeClass: alertToneStyles.success.badge,
     accentClass: alertToneStyles.success.accentBorder,
+    iconTone: "mint" as const,
   },
   warning: {
     label: "Saldo bajo",
     badgeClass: alertToneStyles.warning.badge,
     accentClass: alertToneStyles.warning.accentBorder,
+    iconTone: "amber" as const,
   },
   critical: {
     label: "Saldo crítico",
     badgeClass: alertToneStyles.critical.badge,
     accentClass: alertToneStyles.critical.accentBorder,
+    iconTone: "rose" as const,
   },
 };
 
@@ -31,20 +35,18 @@ export function BankAlertCard({ resource, showAmounts }: BankAlertCardProps) {
   const ResourceIcon = resource.type === "cash" ? Wallet : Landmark;
 
   return (
-    <article
-      className={`rounded-lg border border-l-4 border-surface-border bg-white p-5 shadow-sm ${status.accentClass}`}
-    >
+    <article className={`cc-surface-card border-l-4 p-5 ${status.accentClass}`}>
       <div className="flex items-start justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-neutral text-surface-text-label">
-            <ResourceIcon className="h-5 w-5" aria-hidden="true" />
-          </div>
+          <IconBadge icon={ResourceIcon} tone={status.iconTone} size="md" />
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-surface-text-primary">
+            <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
               {resource.name}
             </h3>
-            <p className="text-xs text-surface-text-secondary">
-              {resource.type === "cash" ? "Caja física" : "Cuenta bancaria"}
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {resource.type === "cash"
+                ? "Efectivo en caja"
+                : "Cuenta bancaria"}
             </p>
           </div>
         </div>
@@ -80,28 +82,28 @@ export function BankAlertCard({ resource, showAmounts }: BankAlertCardProps) {
       {showAmounts &&
         resource.criticalBalanceThreshold !== undefined &&
         resource.lowBalanceThreshold !== undefined && (
-        <p className="mt-4 rounded-lg bg-surface-neutral px-3 py-2 text-xs text-surface-text-secondary">
-          Crítico:{" "}
-          <span className="font-semibold text-surface-text-primary tabular-nums">
-            {formatCurrency(resource.criticalBalanceThreshold)}
-          </span>{" "}
-          · Saludable desde:{" "}
-          <span className="font-semibold text-surface-text-primary tabular-nums">
-            {formatCurrency(resource.lowBalanceThreshold)}
-          </span>
-        </p>
-      )}
+          <p className="cc-panel-inset mt-4 rounded-xl px-3.5 py-2 text-xs text-slate-500 dark:text-slate-400">
+            Crítico:{" "}
+            <span className="font-semibold text-slate-900 dark:text-white tabular-nums">
+              {formatCurrency(resource.criticalBalanceThreshold)}
+            </span>{" "}
+            · Saludable desde:{" "}
+            <span className="font-semibold text-slate-900 dark:text-white tabular-nums">
+              {formatCurrency(resource.lowBalanceThreshold)}
+            </span>
+          </p>
+        )}
     </article>
   );
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <p className="text-xs font-semibold uppercase text-surface-text-label">
+    <div className="cc-panel-inset rounded-xl p-3">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
         {label}
       </p>
-      <p className="mt-1 text-sm font-semibold text-surface-text-primary tabular-nums">
+      <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white tabular-nums">
         {value}
       </p>
     </div>

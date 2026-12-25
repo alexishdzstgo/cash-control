@@ -75,7 +75,7 @@ export type FinancialAlertsOverview = {
 };
 
 export function buildDefaultFinancialAlertConfig({
-  cash,
+  cash: _cash,
   banks,
 }: {
   cash: CashBalance;
@@ -99,8 +99,7 @@ export function buildDefaultFinancialAlertConfig({
                 visibleMovementLimit:
                   bank.visibleMovementLimit ?? DEFAULT_VISIBLE_MOVEMENT_LIMIT,
                 visibleMovementsUsed: bank.visibleMovementsUsed ?? 0,
-                movementWarningRemaining:
-                  DEFAULT_MOVEMENT_WARNING_REMAINING,
+                movementWarningRemaining: DEFAULT_MOVEMENT_WARNING_REMAINING,
               }
             : {}),
         },
@@ -144,7 +143,7 @@ export function getFinancialAlertsOverview({
   const resources: FinancialResourceView[] = [
     {
       id: "cash",
-      name: "Caja física",
+      name: "Caja 1",
       type: "cash",
       available: totals.cashAvailable,
       reserved: totals.cashReserved,

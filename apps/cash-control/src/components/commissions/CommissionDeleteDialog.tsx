@@ -29,12 +29,13 @@ export function CommissionDeleteDialog({
 
   return (
     <ModalShell
-      title="Eliminar rango de comision"
+      title="Eliminar rango de comisión"
+      headerTone="rose"
       description={
         <>
           {formatCents(rule.minAmountCents)} -{" "}
           {rule.maxAmountCents === null
-            ? "Sin limite"
+            ? "Sin límite"
             : formatCents(rule.maxAmountCents)}
         </>
       }
@@ -56,10 +57,10 @@ export function CommissionDeleteDialog({
         </div>
       }
     >
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <p className="text-sm leading-6 text-slate-600">
-          Esta accion eliminara el rango de la configuracion actual. No podras
-          recuperarlo despues de confirmar.
+      <div className="cc-panel-inset rounded-xl p-4">
+        <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+          Esta acción eliminará el rango de la configuración actual. No podrás
+          recuperarlo después de confirmar.
         </p>
       </div>
     </ModalShell>

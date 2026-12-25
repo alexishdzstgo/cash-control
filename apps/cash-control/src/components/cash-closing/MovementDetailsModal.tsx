@@ -58,10 +58,10 @@ export function MovementDetailsModal({
       footer={
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center justify-between gap-2 sm:justify-start">
-            <span className="text-sm font-semibold text-slate-900">
-              Total de la categoria
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-200">
+              Total de la categoría
             </span>
-            <span className="text-lg font-bold text-slate-900">
+            <span className="text-lg font-bold text-slate-900 tabular-nums dark:text-white">
               {formatCurrency(categoryTotal)}
             </span>
           </div>
@@ -71,38 +71,41 @@ export function MovementDetailsModal({
         </div>
       }
     >
-      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white sm:block">
+      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white sm:block dark:border-slate-700/80 dark:bg-slate-900/70">
         <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
             <tr>
               <th className="px-4 py-3">Folio</th>
-              <th className="px-4 py-3">Descripcion</th>
+              <th className="px-4 py-3">Descripción</th>
               <th className="px-4 py-3 text-right">Monto</th>
               <th className="px-4 py-3">Fecha y hora</th>
               <th className="px-4 py-3">Usuario</th>
               <th className="px-4 py-3">Tipo</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {movements.map((movement) => (
-              <tr key={movement.id} className="bg-white">
-                <td className="px-4 py-3 font-semibold whitespace-nowrap text-slate-900">
+              <tr
+                key={movement.id}
+                className="bg-white dark:bg-transparent dark:hover:bg-slate-800/40"
+              >
+                <td className="px-4 py-3 font-semibold whitespace-nowrap text-slate-900 dark:text-white">
                   {movement.folio}
                 </td>
-                <td className="px-4 py-3 text-slate-700">
+                <td className="px-4 py-3 text-slate-700 dark:text-slate-300">
                   {movement.description}
                 </td>
-                <td className="px-4 py-3 text-right font-semibold whitespace-nowrap text-slate-900">
+                <td className="px-4 py-3 text-right font-semibold whitespace-nowrap text-slate-900 tabular-nums dark:text-white">
                   {formatCurrency(movement.amount)}
                 </td>
-                <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                <td className="px-4 py-3 whitespace-nowrap text-slate-600 dark:text-slate-400">
                   {formatMovementDate(movement.registeredAt)}
                 </td>
-                <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                <td className="px-4 py-3 whitespace-nowrap text-slate-600 dark:text-slate-300">
                   {movement.registeredBy}
                 </td>
                 <td className="px-4 py-3">
-                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                     {movement.direction === "in" ? "Entrada" : "Salida"}
                   </span>
                 </td>
@@ -116,15 +119,15 @@ export function MovementDetailsModal({
         {movements.map((movement) => (
           <ModalSection key={movement.id}>
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="min-w-0 break-words text-sm font-semibold text-slate-900">
+              <span className="min-w-0 break-words text-sm font-semibold text-slate-900 dark:text-white">
                 {movement.folio}
               </span>
-              <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+              <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 {movement.direction === "in" ? "Entrada" : "Salida"}
               </span>
             </div>
-            <div className="space-y-1.5 text-sm text-slate-600">
-              <DetailLine label="Descripcion" value={movement.description} />
+            <div className="space-y-1.5 text-sm text-slate-600 dark:text-slate-300">
+              <DetailLine label="Descripción" value={movement.description} />
               <DetailLine
                 label="Monto"
                 value={formatCurrency(movement.amount)}
@@ -154,9 +157,11 @@ function DetailLine({
 }) {
   return (
     <p className="flex items-start gap-2">
-      <span className="w-24 shrink-0 font-medium text-slate-500">{label}:</span>
+      <span className="w-24 shrink-0 font-medium text-slate-500 dark:text-slate-400">
+        {label}:
+      </span>
       <span
-        className={`min-w-0 break-words ${strong ? "font-semibold text-slate-900" : ""}`}
+        className={`min-w-0 break-words ${strong ? "font-semibold text-slate-900 dark:text-white" : ""}`}
       >
         {value}
       </span>

@@ -49,6 +49,7 @@ export type FinancialTotals = {
   cashAvailable: number;
   cashReserved: number;
   cashPhysical: number;
+  cash2Balance: number;
   cashBalanceStatus: BalanceHealthStatus;
   cashIsLow: boolean;
   cashIsCritical: boolean;
@@ -162,15 +163,15 @@ export function applyOperationFinancialImpact({
   const impact = getOperationFinancialImpact(operation);
   const reservedOperation = impact.cashReservation
     ? {
-      id: operation.id,
-      folio: operation.bankFolio,
-      type: "retiro" as const,
-      customerName: operation.receiverName || operation.bankFolio,
-      amount: impact.cashReservation.amount,
-      registeredAt: operation.createdAt,
-      registeredBy: operation.createdBy,
-      status: "pending" as const,
-    }
+        id: operation.id,
+        folio: operation.bankFolio,
+        type: "retiro" as const,
+        customerName: operation.receiverName || operation.bankFolio,
+        amount: impact.cashReservation.amount,
+        registeredAt: operation.createdAt,
+        registeredBy: operation.createdBy,
+        status: "pending" as const,
+      }
     : null;
 
   return {
@@ -243,9 +244,9 @@ export function getOperationFinancialDelta({
     cashDelta: correctedImpact.cashDelta - originalImpact.cashDelta,
     cashReservation: correctedImpact.cashReservation
       ? buildReservedOperation(
-        correctedImpact.cashReservation.operation,
-        correctedImpact.cashReservation.amount,
-      )
+          correctedImpact.cashReservation.operation,
+          correctedImpact.cashReservation.amount,
+        )
       : undefined,
     bankDeltas: Array.from(bankDeltaMap.entries())
       .map(([bankId, amount]) => ({ bankId, amount }))
@@ -450,9 +451,11 @@ function validateResultingBalances({
 export function computeFinancialTotalsFromBalances({
   cash,
   banks,
+  cash2Balance = 0,
 }: {
   cash: CashBalance;
   banks: BankAccountBalance[];
+  cash2Balance?: number;
 }): FinancialTotals {
   const activeBanks = banks.filter((b) => b.status === "available");
   const cashPhysical = cash.physicalBalance;
@@ -549,7 +552,7 @@ export function computeFinancialTotalsFromBalances({
     0,
   );
 
-  const totalControlled = cashPhysical + banksReal;
+  const totalControlled = cashPhysical + cash2Balance + banksReal;
   const totalReserved = cashReserved + banksReserved;
   const totalAvailable = totalControlled - totalReserved;
 
@@ -560,6 +563,7 @@ export function computeFinancialTotalsFromBalances({
     cashAvailable,
     cashReserved,
     cashPhysical,
+    cash2Balance,
     cashBalanceStatus: cashHealth.status,
     cashIsLow: cashHealth.isLow,
     cashIsCritical: cashHealth.isCritical,

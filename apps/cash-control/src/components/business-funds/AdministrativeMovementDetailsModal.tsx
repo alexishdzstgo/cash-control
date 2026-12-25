@@ -7,7 +7,8 @@ import {
 } from "@/components/shared/ModalShell";
 import {
   centsToPesos,
-  getMovementTypeLabel,
+  getV2CategoryAccountingHint,
+  getV2CategoryLabel,
 } from "@/lib/administrativeMovements";
 import { formatCurrency, formatDateTime } from "@/lib/formatters";
 import type { AdministrativeMovement } from "@/types/administrativeMovement";
@@ -23,10 +24,16 @@ export function AdministrativeMovementDetailsModal({
 }: AdministrativeMovementDetailsModalProps) {
   if (!movement) return null;
 
+  const categoryLabel = getV2CategoryLabel(
+    movement.v2Category,
+    movement.movementType,
+  );
+  const isTransfer = movement.v2Category === "transfer_internal";
+
   return (
     <ModalShell
       title="Detalle del movimiento"
-      description={`${getMovementTypeLabel(movement.movementType)} - ${movement.resourceName}`}
+      description={`${categoryLabel} · ${movement.resourceName}`}
       onClose={onClose}
       maxWidth="lg"
       zIndex="high"
@@ -41,31 +48,14 @@ export function AdministrativeMovementDetailsModal({
       <div className="space-y-4">
         <ModalSection>
           <div className="grid gap-3 md:grid-cols-2">
-            <ModalInfoItem label="ID" value={movement.id} />
             <ModalInfoItem
-              label="Tipo"
-              value={getMovementTypeLabel(movement.movementType)}
+              label="Folio"
+              value={movement.folio ?? movement.id}
             />
-            <ModalInfoItem label="Recurso" value={movement.resourceName} />
+            <ModalInfoItem label="Categoría contable" value={categoryLabel} />
             <ModalInfoItem
               label="Monto"
               value={formatCents(movement.amountCents)}
-            />
-            <ModalInfoItem
-              label={
-                movement.isEdited
-                  ? "Saldo anterior al registro original"
-                  : "Saldo anterior"
-              }
-              value={formatCents(movement.balanceBeforeCents)}
-            />
-            <ModalInfoItem
-              label={
-                movement.isEdited
-                  ? "Saldo posterior al registro original"
-                  : "Saldo posterior"
-              }
-              value={formatCents(movement.balanceAfterCents)}
             />
             <ModalInfoItem
               label="Realizado por"
@@ -77,54 +67,61 @@ export function AdministrativeMovementDetailsModal({
             />
             <ModalInfoItem
               label="Turno"
-              value={movement.shiftId ?? "Sin turno asociado"}
+              value={movement.shiftId ?? "Saldo inicial / Sin turno"}
             />
-            <ModalInfoItem
-              label="Indicador de correccion"
-              value={movement.isEdited ? "Corregido" : "Sin correccion"}
-            />
+
+            {isTransfer ? (
+              <>
+                <ModalInfoItem
+                  label="Recurso origen (salida)"
+                  value={movement.originResourceName ?? "Origen"}
+                />
+                <ModalInfoItem
+                  label="Recurso destino (entrada)"
+                  value={movement.destinationResourceName ?? "Destino"}
+                />
+                {movement.originBalanceBeforeCents !== null &&
+                  movement.originBalanceBeforeCents !== undefined &&
+                  movement.originBalanceAfterCents !== null &&
+                  movement.originBalanceAfterCents !== undefined && (
+                    <ModalInfoItem
+                      label={`Saldo en ${movement.originResourceName ?? "origen"}`}
+                      value={`${formatCents(movement.originBalanceBeforeCents)} → ${formatCents(movement.originBalanceAfterCents)}`}
+                    />
+                  )}
+                {movement.destinationBalanceBeforeCents !== null &&
+                  movement.destinationBalanceBeforeCents !== undefined &&
+                  movement.destinationBalanceAfterCents !== null &&
+                  movement.destinationBalanceAfterCents !== undefined && (
+                    <ModalInfoItem
+                      label={`Saldo en ${movement.destinationResourceName ?? "destino"}`}
+                      value={`${formatCents(movement.destinationBalanceBeforeCents)} → ${formatCents(movement.destinationBalanceAfterCents)}`}
+                    />
+                  )}
+              </>
+            ) : (
+              <>
+                <ModalInfoItem label="Recurso" value={movement.resourceName} />
+                <ModalInfoItem
+                  label="Saldo anterior → Saldo posterior"
+                  value={`${formatCents(movement.balanceBeforeCents)} → ${formatCents(movement.balanceAfterCents)}`}
+                />
+              </>
+            )}
+
             <div className="md:col-span-2">
               <ModalInfoItem
-                label="Motivo"
-                value={movement.explanation ?? "Sin motivo"}
+                label="Motivo / Notas"
+                value={movement.explanation ?? "Sin motivo registrado"}
               />
             </div>
-            {movement.isEdited && (
-              <ModalInfoItem
-                label="Recurso del registro original"
-                value={
-                  movement.registeredResourceName ??
-                  movement.previousResourceName ??
-                  movement.resourceName
-                }
-              />
-            )}
-            {movement.correctionBalances?.map((balance) => (
-              <div key={balance.resourceId} className="md:col-span-2">
-                <ModalInfoItem
-                  label={`Estado después de la última corrección · ${balance.resourceName}`}
-                  value={`Impacto: ${formatCents(balance.deltaCents)}. Saldo real: ${formatCents(balance.realBalanceAfterCents)}. Disponible: ${formatCents(balance.availableAfterCents)}.`}
-                />
-              </div>
-            ))}
-            {movement.editedByUserName && (
-              <ModalInfoItem
-                label="Corregido por"
-                value={movement.editedByUserName}
-              />
-            )}
-            {movement.editedAt && (
-              <ModalInfoItem
-                label="Fecha de corrección"
-                value={formatDateTime(movement.editedAt)}
-              />
-            )}
-            {movement.editReason && (
-              <div className="md:col-span-2">
-                <ModalInfoItem
-                  label="Motivo de correccion"
-                  value={movement.editReason}
-                />
+
+            {movement.v2Category && (
+              <div className="cc-panel-inset md:col-span-2 rounded-xl px-3.5 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                <strong className="font-semibold text-slate-800 dark:text-white">
+                  Impacto contable V2:{" "}
+                </strong>
+                {getV2CategoryAccountingHint(movement.v2Category)}
               </div>
             )}
           </div>

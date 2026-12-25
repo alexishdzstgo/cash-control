@@ -1,4 +1,4 @@
-import { Pencil } from "lucide-react";
+import { Pencil, Settings2 } from "@/components/system/icons";
 import type { SystemSettings } from "@/types/settings";
 import { SettingsCard, SettingsRow } from "./SettingsCard";
 
@@ -15,6 +15,8 @@ export function SystemSettingsCard({
     <SettingsCard
       title="Sistema"
       description="Preferencias generales de idioma, moneda y formatos."
+      icon={Settings2}
+      iconTone="violet"
       action={
         <button type="button" className="btn-secondary" onClick={onEdit}>
           <Pencil className="h-4 w-4" />

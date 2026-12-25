@@ -1,8 +1,8 @@
 "use client";
 
-import { MoreHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { MoreHorizontal } from "@/components/system/icons";
 
 export type ActionMenuItem = {
   label: string;
@@ -20,7 +20,6 @@ type MenuPosition = {
   right: number;
 };
 
-const MENU_WIDTH = 208;
 const MENU_ESTIMATED_HEIGHT = 190;
 const SCREEN_MARGIN = 12;
 
@@ -112,7 +111,7 @@ export function ActionMenu({ items }: ActionMenuProps) {
           <div
             ref={menuRef}
             role="menu"
-            className="fixed z-[70] w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+            className="fixed z-[70] w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-[#1A2438] dark:shadow-2xl dark:shadow-black/50"
             style={{
               top: position.top,
               right: position.right,
@@ -133,7 +132,7 @@ export function ActionMenu({ items }: ActionMenuProps) {
                   item.onClick();
                   setIsOpen(false);
                 }}
-                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-700/60 dark:hover:text-white"
               >
                 <span className="shrink-0">{item.icon}</span>
                 <span>{item.label}</span>
@@ -154,7 +153,7 @@ export function ActionMenu({ items }: ActionMenuProps) {
         aria-haspopup="menu"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((currentValue) => !currentValue)}
-        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700"
+        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
       >
         <MoreHorizontal className="h-4 w-4" />
       </button>

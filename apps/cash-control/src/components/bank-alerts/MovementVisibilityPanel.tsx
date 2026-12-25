@@ -1,4 +1,5 @@
-import { Eye } from "lucide-react";
+import { IconBadge } from "@/components/system";
+import { Eye } from "@/components/system/icons";
 import type { FinancialResourceView } from "@/lib/financialAlerts";
 import { alertToneStyles } from "./alertToneStyles";
 
@@ -23,13 +24,13 @@ export function MovementVisibilityPanel({
 
   return (
     <section>
-      <div className="mb-4 flex items-center gap-2">
-        <Eye className="h-4 w-4 text-surface-text-label" aria-hidden="true" />
+      <div className="mb-4 flex items-center gap-3">
+        <IconBadge icon={Eye} tone="blue" size="sm" />
         <div>
-          <h2 className="text-lg font-semibold text-surface-text-primary">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
             Movimientos visibles
           </h2>
-          <p className="mt-0.5 text-sm text-surface-text-secondary">
+          <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
             Progreso por banco antes de alcanzar el límite visible.
           </p>
         </div>
@@ -44,16 +45,13 @@ export function MovementVisibilityPanel({
           const tone = getMovementTone(resource, remaining);
 
           return (
-            <article
-              key={resource.id}
-              className="rounded-lg border border-surface-border bg-white p-5 shadow-sm"
-            >
+            <article key={resource.id} className="cc-surface-card p-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-surface-text-primary">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     {resource.name}
                   </h3>
-                  <p className="mt-1 text-sm text-surface-text-secondary">
+                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
                     {used} / {limit} utilizados
                   </p>
                 </div>
@@ -64,13 +62,13 @@ export function MovementVisibilityPanel({
                 </span>
               </div>
 
-              <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-100">
+              <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700/70">
                 <div
                   className={`h-full rounded-full ${tone.bar}`}
                   style={{ width: `${percent}%` }}
                 />
               </div>
-              <p className="mt-3 text-xs text-surface-text-secondary">
+              <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
                 {tone.label}
               </p>
             </article>

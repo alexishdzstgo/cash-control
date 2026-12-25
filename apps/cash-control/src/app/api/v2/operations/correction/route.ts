@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedOwner } from "@/lib/api-v2/server/auth";
-import { executeV2Rpc } from "@/lib/api-v2/server/db";
+import {
+  buildSafeErrorDetails,
+  getAuthenticatedOwner,
+} from "@/lib/api-v2/server/auth";
+import { executeV2Rpc, getV2LocalPool } from "@/lib/api-v2/server/db";
+import {
+  consumeRateLimit,
+  getClientIp,
+  resetRateLimit,
+} from "@/lib/api-v2/server/rateLimit";
 import type {
   CorrectOperationParams,
   CorrectOperationResult,
   V2ApiResponse,
 } from "@/lib/api-v2/types";
+
+export const dynamic = "force-dynamic";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,14 +24,25 @@ export async function POST(
   request: Request,
 ): Promise<NextResponse<V2ApiResponse<CorrectOperationResult>>> {
   try {
-    // 1. Verificación opcional/previa de sesión de dueño autenticado
+    // 1. Verificación obligatoria de sesión web autenticada
     const ownerSession = await getAuthenticatedOwner(request);
+    if (!ownerSession) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "UNAUTHORIZED",
+          message:
+            "No autenticado. Se requiere una sesión válida en el servidor para corregir operaciones.",
+        },
+        { status: 401 },
+      );
+    }
 
     const body = (await request.json()) as Partial<CorrectOperationParams>;
 
     const {
-      businessId,
-      workstationId,
+      businessId: rawBusinessId,
+      workstationId: rawWorkstationId,
       idempotencyKey,
       originalOperationId,
       reason,
@@ -31,7 +52,7 @@ export async function POST(
       replacementSenderName,
       replacementReceiverName,
       sessionToken: bodyToken,
-      operatorMemberId,
+      operatorMemberId: rawOperatorMemberId,
       operatorPin,
       replacementCustomerAccountRef,
       replacementBankFolio,
@@ -43,6 +64,8 @@ export async function POST(
     // Token operativo de terminal: priorizar cabecera x-terminal-session
     const headerToken = request.headers.get("x-terminal-session");
     const sessionToken = headerToken || bodyToken || null;
+
+    const businessId = rawBusinessId || ownerSession?.businessId || "";
 
     // 2. Validaciones de entrada en el servidor
     if (!businessId || !UUID_REGEX.test(businessId)) {
@@ -69,6 +92,24 @@ export async function POST(
       );
     }
 
+    let workstationId = rawWorkstationId || "";
+    if (!workstationId && ownerSession) {
+      const pool = getV2LocalPool();
+      const openShiftRes = await pool.query(
+        `SELECT workstation_id FROM public.shifts WHERE business_id = $1 AND status = 'open' ORDER BY opened_at DESC LIMIT 1;`,
+        [businessId],
+      );
+      if (openShiftRes.rows[0]?.workstation_id) {
+        workstationId = openShiftRes.rows[0].workstation_id;
+      } else {
+        const wsRes = await pool.query(
+          `SELECT id FROM public.workstations WHERE business_id = $1 AND is_active = true ORDER BY created_at ASC LIMIT 1;`,
+          [businessId],
+        );
+        workstationId = wsRes.rows[0]?.id ?? "";
+      }
+    }
+
     if (!workstationId || !UUID_REGEX.test(workstationId)) {
       return NextResponse.json(
         {
@@ -79,6 +120,11 @@ export async function POST(
         { status: 400 },
       );
     }
+
+    const operatorMemberId =
+      rawOperatorMemberId ||
+      (!sessionToken ? ownerSession?.memberId : null) ||
+      null;
 
     if (
       !idempotencyKey ||
@@ -227,17 +273,28 @@ export async function POST(
       );
     }
 
-    // Verificar que exista al menos un medio de autenticación de operador
-    if (!ownerSession && !sessionToken && (!operatorMemberId || !operatorPin)) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: "AUTH_REQUIRED",
-          message:
-            "Se requiere token de sesión operativo o credenciales de operador (o sesión de dueño).",
-        },
-        { status: 401 },
-      );
+    const pinRateKey =
+      operatorPin || supervisorPin
+        ? `corr-pin:${businessId}:${operatorMemberId || supervisorMemberId || "anon"}:${getClientIp(request)}`
+        : null;
+    if (pinRateKey) {
+      const rate = consumeRateLimit(pinRateKey, {
+        maxAttempts: 8,
+        windowMs: 5 * 60 * 1000,
+      });
+      if (!rate.allowed) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "RATE_LIMITED",
+            message: `Demasiados intentos de PIN. Intenta nuevamente en ${rate.retryAfterSeconds} segundos.`,
+          },
+          {
+            status: 429,
+            headers: { "Retry-After": String(rate.retryAfterSeconds) },
+          },
+        );
+      }
     }
 
     // 3. Invocación RPC v2 canónica
@@ -290,6 +347,10 @@ export async function POST(
       return NextResponse.json(result, { status: statusCode });
     }
 
+    if (pinRateKey) {
+      resetRateLimit(pinRateKey);
+    }
+
     return NextResponse.json(result, { status: 200 });
   } catch (error: unknown) {
     const message =
@@ -300,8 +361,11 @@ export async function POST(
       {
         ok: false,
         code: "INTERNAL_SERVER_ERROR",
-        message,
-        details: { raw: String(error) },
+        message:
+          process.env.NODE_ENV === "production"
+            ? "Error interno procesando corrección de operación."
+            : message,
+        details: buildSafeErrorDetails(error),
       },
       { status: 500 },
     );

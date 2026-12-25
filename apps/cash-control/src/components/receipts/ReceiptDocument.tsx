@@ -1,5 +1,8 @@
-import { formatCurrency } from "@/lib/formatters";
-import { getReceiptFieldVisibility } from "@/lib/receipt";
+import {
+  buildPrintableReceiptFields,
+  getReceiptFieldVisibility,
+  type PrintableReceiptField,
+} from "@/lib/receipt";
 import type {
   ReceiptBusinessIdentity,
   ReceiptData,
@@ -12,6 +15,7 @@ type ReceiptDocumentProps = {
   businessIdentity: ReceiptBusinessIdentity;
   preferences: ReceiptPreferences;
   paperSize?: ReceiptPaperSize;
+  copyLabel?: string;
 };
 
 export function ReceiptDocument({
@@ -19,66 +23,10 @@ export function ReceiptDocument({
   businessIdentity,
   preferences,
   paperSize = preferences.paperSize,
+  copyLabel,
 }: ReceiptDocumentProps) {
   const visibility = getReceiptFieldVisibility(preferences, data.operationType);
-  const dateParts = getDateParts(data.createdAt);
-  const rawFields: Array<PrintableField | null> = [
-    visibility.showOperationType
-      ? { label: "TIPO DE OPERACIÓN", value: getOperationTypeLabel(data) }
-      : null,
-    visibility.showDate ? { label: "FECHA", value: dateParts.date } : null,
-    visibility.showTime ? { label: "HORA", value: dateParts.time } : null,
-    visibility.showAmount
-      ? { label: "CANTIDAD", value: formatCurrency(data.amount) }
-      : null,
-    visibility.showCommission
-      ? { label: "COMISIÓN", value: formatCurrency(data.commission) }
-      : null,
-    visibility.showTotal
-      ? { label: "TOTAL", value: formatCurrency(data.total) }
-      : null,
-    visibility.showFolio ? { label: "FOLIO", value: data.folio } : null,
-    visibility.showOperationId
-      ? { label: "IDENTIFICADOR INTERNO", value: data.operationId }
-      : null,
-    visibility.showBank ? { label: "BANCO", value: data.bankName } : null,
-    visibility.showSender
-      ? {
-          label: "NOMBRE DE QUIEN LO ENVÍA",
-          value: data.senderName,
-          line: true,
-        }
-      : null,
-    visibility.showReceiver
-      ? {
-          label: "NOMBRE DE QUIEN RECIBE\nEL EFECTIVO COMPLETO",
-          value: data.receiverName,
-          line: true,
-        }
-      : null,
-    visibility.showBeneficiary
-      ? { label: "BENEFICIARIO", value: data.beneficiaryName, line: true }
-      : null,
-    visibility.showRegisteredBy
-      ? { label: "USUARIO QUE REGISTRÓ", value: data.registeredBy }
-      : null,
-    visibility.showDeliveredBy
-      ? { label: "PERSONA QUE ENTREGÓ", value: data.deliveredBy }
-      : null,
-    visibility.showResponsibleUser
-      ? { label: "RESPONSABLE DEL TURNO", value: data.responsibleUser }
-      : null,
-    visibility.showStatus
-      ? { label: "ESTADO", value: getStatusLabel(data) }
-      : null,
-    visibility.showEditedIndicator && data.wasEdited
-      ? { label: "OPERACIÓN CORREGIDA", value: "SÍ" }
-      : null,
-    visibility.showObservations
-      ? { label: "OBSERVACIONES", value: data.observations }
-      : null,
-  ];
-  const fields = rawFields.filter(isPrintableField);
+  const fields = buildPrintableReceiptFields(data, preferences);
 
   return (
     <article
@@ -133,17 +81,17 @@ export function ReceiptDocument({
             )}
         </footer>
       )}
+
+      {copyLabel && (
+        <p className="mt-5 text-center text-[11px] font-bold uppercase">
+          {copyLabel}
+        </p>
+      )}
     </article>
   );
 }
 
-type PrintableField = {
-  label: string;
-  value?: string;
-  line?: boolean;
-};
-
-function ReceiptField({ label, value, line = false }: PrintableField) {
+function ReceiptField({ label, value, line = false }: PrintableReceiptField) {
   return (
     <div className="text-center">
       <p className="whitespace-pre-line text-xs font-bold uppercase leading-snug">
@@ -155,46 +103,4 @@ function ReceiptField({ label, value, line = false }: PrintableField) {
       {line && <div className="mx-auto mt-3 w-full border-t border-black" />}
     </div>
   );
-}
-
-function isPrintableField(
-  field: PrintableField | null,
-): field is PrintableField {
-  return Boolean(field?.value);
-}
-
-function getDateParts(value: string) {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return { date: "Fecha no disponible", time: "Hora no disponible" };
-  }
-
-  return {
-    date: new Intl.DateTimeFormat("es-MX", {
-      timeZone: "America/Mexico_City",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    }).format(date),
-    time: new Intl.DateTimeFormat("es-MX", {
-      timeZone: "America/Mexico_City",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(date),
-  };
-}
-
-function getOperationTypeLabel(data: ReceiptData): string {
-  if (data.operationType === "deposit") {
-    return data.status === "pending" ? "Depósito pendiente" : "Depósito";
-  }
-
-  return data.status === "pending" ? "Retiro pendiente" : "Retiro";
-}
-
-function getStatusLabel(data: ReceiptData): string {
-  if (data.status === "pending") return "Pendiente";
-  if (data.status === "delivered") return "Entregado";
-  return "Completado";
 }

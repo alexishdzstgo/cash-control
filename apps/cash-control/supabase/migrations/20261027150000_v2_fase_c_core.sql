@@ -818,7 +818,8 @@ CREATE OR REPLACE FUNCTION public.rpc_register_customer_operation(
     p_notes TEXT DEFAULT NULL,
     p_commission_override_cents BIGINT DEFAULT NULL,
     p_supervisor_pin TEXT DEFAULT NULL,
-    p_supervisor_member_id UUID DEFAULT NULL
+    p_supervisor_member_id UUID DEFAULT NULL,
+    p_commission_mode TEXT DEFAULT 'deposited'
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -834,6 +835,8 @@ DECLARE
     v_rule RECORD;
     v_commission_cents BIGINT;
     v_total_cents BIGINT;
+    v_src_cents BIGINT;
+    v_dst_cents BIGINT;
     v_commission_snapshot JSONB := '{}'::jsonb;
     v_req_payload JSONB;
     v_req_hash TEXT;
@@ -852,6 +855,14 @@ DECLARE
     v_folio TEXT;
     v_response JSONB;
 BEGIN
+    -- 0. Validar modo de comisión
+    IF p_commission_mode IS NULL OR trim(p_commission_mode) = '' THEN
+        p_commission_mode := 'deposited';
+    ELSIF p_commission_mode NOT IN ('deposited', 'cash', 'deducted') THEN
+        RAISE EXCEPTION 'INVALID_COMMISSION_MODE: Modo de comisión % no reconocido. Debe ser deposited, cash o deducted.', p_commission_mode
+            USING ERRCODE = 'check_violation';
+    END IF;
+
     -- 1. Validar empresa y sesión Supabase del dueño
     SELECT owner_user_id INTO v_owner_user_id
     FROM public.businesses WHERE id = p_business_id;
@@ -899,7 +910,8 @@ BEGIN
         'destination_resource_id', p_destination_resource_id,
         'sender_name', p_sender_name,
         'receiver_name', p_receiver_name,
-        'commission_override_cents', p_commission_override_cents
+        'commission_override_cents', p_commission_override_cents,
+        'commission_mode', p_commission_mode
     );
     v_req_hash := pg_catalog.encode(pg_catalog.sha256(v_req_payload::text::bytea), 'hex');
 
@@ -950,7 +962,11 @@ BEGIN
                 USING ERRCODE = 'insufficient_privilege';
         END IF;
         v_commission_cents := p_commission_override_cents;
-        v_commission_snapshot := jsonb_build_object('type', 'manual_override', 'amount_cents', v_commission_cents);
+        v_commission_snapshot := jsonb_build_object(
+            'type', 'manual_override',
+            'amount_cents', v_commission_cents,
+            'commission_mode', p_commission_mode
+        );
     ELSE
         SELECT id, fixed_fee_cents, percentage_fee_bps
         INTO v_rule
@@ -971,11 +987,12 @@ BEGIN
                 'rule_id', v_rule.id,
                 'fixed_fee_cents', v_rule.fixed_fee_cents,
                 'percentage_fee_bps', v_rule.percentage_fee_bps,
-                'calculated_cents', v_commission_cents
+                'calculated_cents', v_commission_cents,
+                'commission_mode', p_commission_mode
             );
         ELSE
-            v_commission_cents := 0;
-            v_commission_snapshot := jsonb_build_object('type', 'zero_commission_fallback', 'amount_cents', 0);
+            RAISE EXCEPTION 'NO_COMMISSION_RULE_FOR_AMOUNT: No existe regla de comisión configurada para el monto % en operación %.', p_amount_cents, p_type
+                USING ERRCODE = 'check_violation';
         END IF;
     END IF;
 
@@ -1016,17 +1033,30 @@ BEGIN
         v_operator_id, v_owner_user_id, clock_timestamp(), clock_timestamp()
     ) RETURNING id INTO v_journal_id;
 
-    -- 10. Asentar movimientos en el libro de tesorería vía función canónica:
-    -- Origen: INFLOW de total_cents
+    -- 10. Determinar montos financieros según tipo y modo de comisión
+    IF p_type = 'withdrawal' AND p_commission_mode IN ('cash', 'deducted') THEN
+        IF p_amount_cents < v_commission_cents THEN
+            RAISE EXCEPTION 'INVALID_OPERATION_AMOUNT: El monto del retiro (%) no puede ser menor a la comisión cobrada (%).', p_amount_cents, v_commission_cents
+                USING ERRCODE = 'check_violation';
+        END IF;
+        v_src_cents := p_amount_cents;
+        v_dst_cents := p_amount_cents - v_commission_cents;
+    ELSE
+        v_src_cents := v_total_cents;
+        v_dst_cents := p_amount_cents;
+    END IF;
+
+    -- Asentar movimientos en el libro de tesorería vía función canónica:
+    -- Origen: INFLOW de v_src_cents
     SELECT * INTO v_src_move
     FROM public.fn_post_financial_movement(
-        p_business_id, v_journal_id, p_source_resource_id, v_total_cents, 'INFLOW'
+        p_business_id, v_journal_id, p_source_resource_id, v_src_cents, 'INFLOW'
     );
 
-    -- Destino: OUTFLOW de amount_cents
+    -- Destino: OUTFLOW de v_dst_cents
     SELECT * INTO v_dst_move
     FROM public.fn_post_financial_movement(
-        p_business_id, v_journal_id, p_destination_resource_id, p_amount_cents, 'OUTFLOW'
+        p_business_id, v_journal_id, p_destination_resource_id, v_dst_cents, 'OUTFLOW'
     );
 
     -- 11. Asentar comisión económica en REV_COMMISSIONS si existe
@@ -1057,17 +1087,18 @@ BEGIN
         'amount_cents', p_amount_cents,
         'commission_cents', v_commission_cents,
         'total_cents', v_total_cents,
+        'commission_mode', p_commission_mode,
         'source_resource', jsonb_build_object(
             'resource_id', p_source_resource_id,
             'direction', 'INFLOW',
-            'amount_cents', v_total_cents,
+            'amount_cents', v_src_cents,
             'sequence', v_src_move.entry_sequence,
             'balance_after_cents', v_src_move.balance_after_cents
         ),
         'destination_resource', jsonb_build_object(
             'resource_id', p_destination_resource_id,
             'direction', 'OUTFLOW',
-            'amount_cents', p_amount_cents,
+            'amount_cents', v_dst_cents,
             'sequence', v_dst_move.entry_sequence,
             'balance_after_cents', v_dst_move.balance_after_cents
         )

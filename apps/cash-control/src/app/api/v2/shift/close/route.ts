@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
-import { getAuthenticatedOwner } from "@/lib/api-v2/server/auth";
+import {
+  buildSafeErrorDetails,
+  getAuthenticatedOwner,
+} from "@/lib/api-v2/server/auth";
 import { executeV2Rpc } from "@/lib/api-v2/server/db";
+import {
+  consumeRateLimit,
+  getClientIp,
+  resetRateLimit,
+} from "@/lib/api-v2/server/rateLimit";
 import type {
   CloseShiftParams,
   CloseShiftResult,
@@ -90,6 +98,25 @@ export async function POST(
       );
     }
 
+    const rateKey = `shift-close-pin:${businessId}:${operatorMemberId}:${getClientIp(request)}`;
+    const rate = consumeRateLimit(rateKey, {
+      maxAttempts: 8,
+      windowMs: 5 * 60 * 1000,
+    });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "RATE_LIMITED",
+          message: `Demasiados intentos de PIN. Intenta nuevamente en ${rate.retryAfterSeconds} segundos.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSeconds) },
+        },
+      );
+    }
+
     // Invocación RPC v2
     const result = await executeV2Rpc<CloseShiftResult>("rpc_close_shift", [
       businessId,
@@ -109,6 +136,7 @@ export async function POST(
       return NextResponse.json(result, { status: statusCode });
     }
 
+    resetRateLimit(rateKey);
     return NextResponse.json(result, { status: 200 });
   } catch (error: unknown) {
     const message =
@@ -119,8 +147,11 @@ export async function POST(
       {
         ok: false,
         code: "INTERNAL_SERVER_ERROR",
-        message,
-        details: { raw: String(error) },
+        message:
+          process.env.NODE_ENV === "production"
+            ? "Error interno procesando cierre de turno."
+            : message,
+        details: buildSafeErrorDetails(error),
       },
       { status: 500 },
     );

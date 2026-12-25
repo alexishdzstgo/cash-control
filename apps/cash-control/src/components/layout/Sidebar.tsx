@@ -1,39 +1,86 @@
 "use client";
 
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFinancialAlerts } from "@/components/bank-alerts/FinancialAlertsContext";
+import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
 import { useMockSession } from "@/components/session/MockSessionContext";
-import {
-  getNavigationForRole,
-  type NavigationItem,
-} from "./navigationConfig";
+import { Menu } from "@/components/system/icons";
+import { getNavigationForRole, type NavigationItem } from "./navigationConfig";
 
-const SIDEBAR_STORAGE_KEY = "cash-control:sidebar-collapsed";
+const SIDEBAR_PINNED_STORAGE_KEY = "cash-control:sidebar-pinned";
+const HOVER_ENTER_DELAY_MS = 90;
+const HOVER_LEAVE_DELAY_MS = 140;
+
+type SidebarBadge = {
+  count: number;
+  severity: "warning" | "critical";
+};
 
 export function Sidebar() {
   const pathname = usePathname();
   const { authenticatedUser } = useMockSession();
   const { overview } = useFinancialAlerts();
-  const [collapsed, setCollapsed] = useState(false);
+  const { operations } = useBusinessFunds();
+
+  // Comprimido por defecto; se fija extendido solo al pulsar el botón hamburguesa
+  const [pinned, setPinned] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
   const [hasHydrated, setHasHydrated] = useState(false);
+
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     try {
-      setCollapsed(window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1");
+      setPinned(
+        window.localStorage.getItem(SIDEBAR_PINNED_STORAGE_KEY) === "1",
+      );
     } catch {
       // localStorage no disponible
     }
     setHasHydrated(true);
+
+    return () => {
+      if (hoverTimerRef.current) {
+        clearTimeout(hoverTimerRef.current);
+      }
+    };
   }, []);
 
-  function toggleCollapsed() {
-    setCollapsed((previous) => {
+  function clearHoverTimer() {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }
+
+  function handleMouseEnter() {
+    if (pinned) return;
+    clearHoverTimer();
+    hoverTimerRef.current = setTimeout(() => {
+      setIsHovered(true);
+    }, HOVER_ENTER_DELAY_MS);
+  }
+
+  function handleMouseLeave() {
+    clearHoverTimer();
+    if (pinned) return;
+    hoverTimerRef.current = setTimeout(() => {
+      setIsHovered(false);
+    }, HOVER_LEAVE_DELAY_MS);
+  }
+
+  function togglePinned() {
+    clearHoverTimer();
+    setPinned((previous) => {
       const next = !previous;
+      setIsHovered(false);
       try {
-        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+        window.localStorage.setItem(
+          SIDEBAR_PINNED_STORAGE_KEY,
+          next ? "1" : "0",
+        );
       } catch {
         // localStorage no disponible
       }
@@ -41,198 +88,229 @@ export function Sidebar() {
     });
   }
 
+  const isExpanded = pinned || isHovered;
+  const isFloatingOverlay = isHovered && !pinned;
+
   const role = authenticatedUser?.systemRole ?? "employee";
   const groups = getNavigationForRole(role);
-  const alertBadge: { count: number; severity: "warning" | "critical" } | undefined =
+
+  const alertBadge: SidebarBadge | undefined =
     overview.activeAlerts > 0
       ? {
           count: overview.activeAlerts,
-          severity: overview.alerts.some((alert) => alert.severity === "critical")
+          severity: overview.alerts.some(
+            (alert) => alert.severity === "critical",
+          )
             ? "critical"
             : "warning",
         }
       : undefined;
 
+  const pendingWithdrawalsCount = useMemo(
+    () =>
+      operations.filter(
+        (op) => op.type === "retiro" && op.status === "pendiente",
+      ).length,
+    [operations],
+  );
+
+  const pendingBadge: SidebarBadge | undefined =
+    pendingWithdrawalsCount > 0
+      ? { count: pendingWithdrawalsCount, severity: "warning" }
+      : undefined;
+
+  function getItemBadge(href?: string): SidebarBadge | undefined {
+    if (href === "/bank-alerts") return alertBadge;
+    if (href === "/pending-withdrawals") return pendingBadge;
+    return undefined;
+  }
+
   return (
-    <aside
-      className={`flex h-full shrink-0 flex-col overflow-hidden bg-[#0F172A] text-slate-100 ${
-        hasHydrated
-          ? "transition-[width] duration-[240ms] ease-in-out"
-          : "transition-none"
-      } ${collapsed ? "w-20" : "w-[272px]"}`}
-      style={{ borderRight: "1px solid #334155" }}
+    /* Riel de reserva en el layout: crece suavemente al fijar el menú; en hover flota encima sin mover el contenido */
+    <div
+      className={`cc-sidebar-rail relative h-full shrink-0 ${
+        hasHydrated ? "" : "!transition-none"
+      } ${pinned ? "w-[264px]" : "w-[76px]"}`}
     >
-      {/* Encabezado: monograma + título + botón de contraer (siempre en una fila) */}
-      <div
-        className={`flex min-h-[64px] flex-nowrap items-center overflow-hidden border-b border-slate-800 ${
-          collapsed ? "justify-center gap-0 px-2 py-4" : "justify-between gap-3 px-4 py-4"
+      <aside
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        className={`cc-sidebar-glass absolute inset-y-0 left-0 z-40 flex h-full flex-col overflow-hidden ${
+          hasHydrated ? "" : "!transition-none"
+        } ${isExpanded ? "w-[264px]" : "w-[76px]"} ${
+          isFloatingOverlay ? "cc-sidebar-overlay-shadow" : ""
         }`}
       >
-        {!collapsed && (
+        {/* Cabecera con aparición suave de marca y botón hamburguesa sin saltos bruscos */}
+        <div className="flex h-16 shrink-0 flex-nowrap items-center border-b border-[var(--chrome-divider)] px-[20px]">
           <div
-            className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-[#3B82F6] bg-[#1E40AF]"
+            className={`cc-sidebar-reveal flex min-w-0 items-center overflow-hidden ${
+              isExpanded
+                ? "mr-2.5 max-w-[180px] flex-1 translate-x-0 opacity-100"
+                : "mr-0 max-w-0 flex-none -translate-x-2 opacity-0 pointer-events-none"
+            }`}
           >
-            <span className="text-sm font-bold text-white">CE</span>
-          </div>
-        )}
+            <div className="cc-brand-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white">
+              <span className="text-xs font-bold tracking-wider">CE</span>
+            </div>
 
-        <div
-          className={`min-w-0 flex-1 overflow-hidden transition-all duration-200 ease-in-out ${
-            collapsed
-              ? "pointer-events-none max-w-0 opacity-0 delay-0 translate-x-[6px]"
-              : "max-w-full opacity-100 delay-100 translate-x-0"
-          }`}
-        >
-          <h2 className="truncate whitespace-nowrap text-sm font-semibold tracking-tight text-slate-50">
-            Control de efectivo
-          </h2>
+            <div className="ml-2.5 min-w-0 flex-1">
+              <h2 className="truncate whitespace-nowrap text-sm font-semibold tracking-tight text-[var(--chrome-title)]">
+                Control de efectivo
+              </h2>
+              <p className="truncate whitespace-nowrap text-[11px] font-medium text-[var(--chrome-subtitle)]">
+                {role === "owner" ? "Administración" : "Mostrador"}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={togglePinned}
+            aria-pressed={pinned}
+            title={
+              pinned
+                ? "Desfijar menú (volver a modo automático)"
+                : "Fijar menú extendido"
+            }
+            aria-label={pinned ? "Desfijar menú" : "Fijar menú extendido"}
+            className={`cc-chrome-control ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
+              pinned ? "cc-chrome-control-pinned" : ""
+            }`}
+          >
+            <Menu
+              className={`h-[18px] w-[18px] transition-transform duration-300 ${
+                pinned ? "rotate-90" : "rotate-0"
+              }`}
+            />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          title={collapsed ? "Expandir menú" : "Contraer menú"}
-          aria-label={collapsed ? "Expandir menú" : "Contraer menú"}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-800 text-blue-300 transition-all duration-150 hover:scale-105 hover:border-slate-600 hover:bg-blue-900 hover:text-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F172A]"
-        >
-          {collapsed ? (
-            <PanelLeftOpen className="h-4 w-4" />
-          ) : (
-            <PanelLeftClose className="h-4 w-4" />
-          )}
-        </button>
-      </div>
+        {/* Navegación principal: íconos fijos en su eje vertical mientras las etiquetas se despliegan suavemente */}
+        <nav className="cc-nav-scroll-mask scrollbar-hidden min-h-0 flex-1 overflow-y-auto px-2.5 py-4">
+          <ul className="space-y-4">
+            {groups.map((group, groupIndex) => (
+              <li key={group.label ?? `group-${groupIndex}`}>
+                {group.label && (
+                  <div className="relative mb-1.5">
+                    <p
+                      className={`cc-sidebar-group-heading overflow-hidden whitespace-nowrap px-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--chrome-group-label)] ${
+                        isExpanded
+                          ? "max-h-5 opacity-100"
+                          : "max-h-0 opacity-0 pointer-events-none"
+                      }`}
+                    >
+                      {group.label}
+                    </p>
+                    {groupIndex > 0 && (
+                      <div
+                        className={`cc-sidebar-group-heading mx-auto rounded-full bg-[var(--chrome-divider)] ${
+                          isExpanded
+                            ? "max-h-0 opacity-0"
+                            : "my-1.5 h-px w-6 max-h-2 opacity-100"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                )}
 
-      {/* Navegación */}
-      <nav className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto px-3 py-4 pb-5">
-        <ul className="space-y-6">
-          {groups.map((group, groupIndex) => (
-            <li key={groupIndex}>
-              {group.label && !collapsed && (
-                <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  {group.label}
-                </p>
-              )}
-              <ul className="space-y-1">
-                {group.items.map((item, itemIndex) => (
-                  <SidebarNavItem
-                    key={`${groupIndex}-${itemIndex}`}
-                    item={item}
-                    pathname={pathname}
-                    collapsed={collapsed}
-                    alertBadge={
-                      item.href === "/bank-alerts" ? alertBadge : undefined
-                    }
-                  />
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
-      </nav>
-    </aside>
+                <ul className="space-y-1">
+                  {group.items.map((item) => (
+                    <SidebarNavItem
+                      key={item.href ?? item.label}
+                      item={item}
+                      pathname={pathname}
+                      expanded={isExpanded}
+                      badge={getItemBadge(item.href)}
+                      onNavigate={() => {
+                        if (!pinned) {
+                          clearHoverTimer();
+                          setIsHovered(false);
+                        }
+                      }}
+                    />
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </aside>
+    </div>
   );
 }
 
 function SidebarNavItem({
   item,
   pathname,
-  collapsed,
-  alertBadge,
+  expanded,
+  badge,
+  onNavigate,
 }: {
   item: NavigationItem;
   pathname: string;
-  collapsed: boolean;
-  alertBadge?: { count: number; severity: "warning" | "critical" };
+  expanded: boolean;
+  badge?: SidebarBadge;
+  onNavigate: () => void;
 }) {
   const Icon = item.icon;
-
-  // Elemento deshabilitado: sin navegación, aria-disabled, "Próximamente" solo en expandido
-  if (!item.enabled) {
-    return (
-      <li>
-        <div
-          title={collapsed ? `${item.label} — Próximamente` : undefined}
-          aria-disabled="true"
-          className={`relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] font-medium text-slate-600 ${
-            collapsed ? "justify-center opacity-60" : "opacity-70"
-          }`}
-        >
-          <Icon className="h-4 w-4 shrink-0 text-slate-600" />
-          <span
-            className={`flex-1 truncate whitespace-nowrap transition-all duration-200 ease-in-out ${
-              collapsed
-                ? "pointer-events-none max-w-0 opacity-0 delay-0 translate-x-[6px]"
-                : "max-w-full opacity-100 delay-100 translate-x-0"
-            }`}
-          >
-            {item.label}
-          </span>
-          <span
-            className={`shrink-0 whitespace-nowrap rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500 transition-all duration-200 ease-in-out ${
-              collapsed
-                ? "pointer-events-none max-w-0 opacity-0 delay-0 translate-x-[6px]"
-                : "max-w-full opacity-100 delay-100 translate-x-0"
-            }`}
-          >
-            Próximamente
-          </span>
-        </div>
-      </li>
-    );
-  }
-
   const href = item.href ?? "/";
   const isActive =
-    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+    href === "/"
+      ? pathname === "/"
+      : pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <li>
       <Link
         href={href}
-        title={collapsed ? item.label : undefined}
-        className={`relative flex min-h-[40px] items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] font-medium transition-colors duration-150 ${
-          collapsed ? "justify-center" : ""
-        } ${
-          isActive
-            ? "bg-[#1E40AF] text-white"
-            : "text-slate-300 hover:bg-[#1E293B] hover:text-[#F8FAFC]"
+        onClick={onNavigate}
+        aria-current={isActive ? "page" : undefined}
+        /* pl-[19px] centra matemáticamente el ícono de 18px dentro del ancho de 56px cuando está comprimido: 0px de salto al expandir */
+        className={`cc-nav-item relative flex min-h-[38px] items-center overflow-hidden pl-[19px] pr-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
+          isActive ? "cc-nav-item-active font-semibold" : ""
         }`}
       >
         {isActive && (
           <span
-            className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-[#3B82F6]"
+            className="cc-nav-active-bar absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full"
             aria-hidden="true"
           />
         )}
-        <Icon
-          className={`h-4 w-4 shrink-0 ${
-            isActive ? "text-white" : "text-slate-400"
-          }`}
-        />
+
+        <Icon className="cc-nav-icon h-[18px] w-[18px] shrink-0" />
+
         <span
-          className={`min-w-0 flex-1 truncate whitespace-nowrap transition-all duration-200 ease-in-out ${
-            collapsed
-              ? "pointer-events-none max-w-0 opacity-0 delay-0 translate-x-[6px]"
-              : "max-w-full opacity-100 delay-100 translate-x-0"
+          className={`cc-sidebar-reveal cc-nav-label min-w-0 truncate whitespace-nowrap ${
+            expanded
+              ? "ml-3 max-w-[170px] flex-1 translate-x-0 opacity-100"
+              : "ml-0 max-w-0 flex-none -translate-x-1.5 opacity-0 pointer-events-none"
           }`}
         >
           {item.label}
         </span>
-        {alertBadge && (
+
+        {badge && (
           <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold leading-none ${
-              alertBadge.severity === "critical"
-                ? "bg-red-500 text-white"
-                : "bg-amber-400 text-slate-950"
+            className={`shrink-0 rounded-full text-[11px] font-bold leading-none transition-opacity duration-200 ${
+              badge.severity === "critical"
+                ? "cc-alert-badge-critical"
+                : "cc-alert-badge-warning"
             } ${
-              collapsed
-                ? "absolute right-2 top-2 min-w-[1.125rem] px-1.5"
-                : "min-w-[1.375rem] text-center"
+              expanded
+                ? "relative ml-2 min-w-[1.375rem] px-1.5 py-0.5 text-center"
+                : "absolute right-2.5 top-1 flex h-[17px] min-w-[17px] items-center justify-center px-1 text-[10px] ring-2 ring-[var(--chrome-glass-bg)]"
             }`}
-            aria-label={`${alertBadge.count} alertas activas`}
+            title={`${badge.count} pendientes`}
           >
-            {alertBadge.count}
+            <span
+              className={`cc-alert-radar-ring ${
+                badge.severity === "critical" ? "bg-rose-400" : "bg-amber-300"
+              }`}
+              aria-hidden="true"
+            />
+            <span className="relative z-10">{badge.count}</span>
           </span>
         )}
       </Link>

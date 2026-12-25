@@ -1,10 +1,12 @@
 "use client";
 
-import { Plus } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
 import { useNotification } from "@/components/shared/NotificationProvider";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { IconBadge } from "@/components/system";
+import { AlertTriangle, Plus } from "@/components/system/icons";
+import { v2Client } from "@/lib/api-v2/client";
 import {
   hasCommissionRuleBeenApplied,
   validateCommissionRuleCandidate,
@@ -26,7 +28,6 @@ import { useCommissionRules } from "./CommissionRulesContext";
 import { CommissionRulesTable } from "./CommissionRulesTable";
 import { CommissionSummary } from "./CommissionSummary";
 import { CommissionTabs } from "./CommissionTabs";
-import { demoAppliedCommissionRuleIds } from "./commissionMockData";
 
 type DialogState = {
   mode: CommissionDialogMode;
@@ -41,7 +42,7 @@ export function CommissionsPage() {
   const { operations } = useBusinessFunds();
   const [dialogState, setDialogState] = useState<DialogState>(null);
   const [ruleToDelete, setRuleToDelete] = useState<CommissionRule | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [_isSubmitting, setIsSubmitting] = useState(false);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
 
   const rulesWithUsage = useMemo(
@@ -49,8 +50,8 @@ export function CommissionsPage() {
       rules.map((rule) => ({
         ...rule,
         hasBeenApplied:
-          hasCommissionRuleBeenApplied(rule.id, operations) ||
-          demoAppliedCommissionRuleIds.has(rule.id),
+          Boolean(rule.hasBeenApplied) ||
+          hasCommissionRuleBeenApplied(rule.id, operations),
       })),
     [rules, operations],
   );
@@ -84,7 +85,8 @@ export function CommissionsPage() {
 
   async function saveRule(result: CommissionRuleFormResult) {
     const currentRule = dialogState?.rule;
-    const now = new Date().toISOString();
+    const normalizedStatus: "active" | "inactive" =
+      result.status === "inactive" ? "inactive" : "active";
 
     setIsSubmitting(true);
     try {
@@ -93,68 +95,51 @@ export function CommissionsPage() {
         currentRule &&
         !currentRule.hasBeenApplied
       ) {
-        const res = await fetch(`/api/commissions/${currentRule.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            operationType: result.operationType,
-            minAmountCents: result.minAmountCents,
-            maxAmountCents: result.maxAmountCents,
-            fixedAmountCents: result.fixedAmountCents,
-            status: result.status,
-            updatedBy: "Owner"
-          })
+        const res = await v2Client.updateCommissionRule(currentRule.id, {
+          operationType: result.operationType,
+          minAmountCents: result.minAmountCents,
+          maxAmountCents: result.maxAmountCents,
+          fixedAmountCents: result.fixedAmountCents,
+          status: normalizedStatus,
         });
-        if (!res.ok) throw new Error("Error al actualizar la regla");
+        if (!res.ok) {
+          throw new Error(res.message || "Error al actualizar la regla");
+        }
         showSuccess("Regla de comisión actualizada exitosamente");
       } else {
         const baseRule = currentRule;
-        const version =
-          baseRule && (dialogState?.mode === "replace" || baseRule.hasBeenApplied)
-            ? baseRule.version + 1
-            : Math.max(
-              ...rules
-                .filter((rule) => rule.operationType === result.operationType)
-                .map((rule) => rule.version),
-              0,
-            ) + 1;
+        const replaceRuleId =
+          baseRule &&
+          (dialogState?.mode === "replace" || baseRule.hasBeenApplied)
+            ? baseRule.id
+            : null;
 
-        // Si hay una regla base que se reemplazará, la marcamos inactiva (sincrono o secuencial)
-        if (baseRule && (dialogState?.mode === "replace" || baseRule.hasBeenApplied)) {
-          await fetch(`/api/commissions/${baseRule.id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              status: "inactive",
-              validTo: now,
-              updatedBy: "Owner" // ReplacedByRuleId lo omitimos por complejidad de IDs del lado del front, o se manda null 
-            })
-          });
-        }
-
-        const res = await fetch(`/api/commissions`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            operationType: result.operationType,
-            minAmountCents: result.minAmountCents,
-            maxAmountCents: result.maxAmountCents,
-            fixedAmountCents: result.fixedAmountCents,
-            status: result.status,
-            version,
-            validFrom: now,
-            createdBy: "Owner",
-            hasBeenApplied: false,
-          })
+        const res = await v2Client.createCommissionRule({
+          operationType: result.operationType,
+          minAmountCents: result.minAmountCents,
+          maxAmountCents: result.maxAmountCents,
+          fixedAmountCents: result.fixedAmountCents,
+          status: normalizedStatus,
+          replaceRuleId,
         });
-        if (!res.ok) throw new Error("Error al crear la nueva regla");
-        showSuccess("Nueva regla creada correctamente");
+        if (!res.ok) {
+          throw new Error(res.message || "Error al crear la nueva regla");
+        }
+        showSuccess(
+          replaceRuleId
+            ? "Nueva versión de regla creada correctamente"
+            : "Nueva regla creada correctamente",
+        );
       }
 
       await refreshRules();
       closeDialog();
     } catch (error) {
-      showError("Ocurrió un error al guardar la comisión");
+      showError(
+        error instanceof Error
+          ? error.message
+          : "Ocurrió un error al guardar la comisión",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -162,20 +147,16 @@ export function CommissionsPage() {
 
   async function deactivateRule(ruleToDeactivate: CommissionRule) {
     try {
-      const res = await fetch(`/api/commissions/${ruleToDeactivate.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: "inactive",
-          validTo: new Date().toISOString(),
-          updatedBy: "Owner"
-        })
+      const res = await v2Client.updateCommissionRule(ruleToDeactivate.id, {
+        status: "inactive",
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(res.message);
       await refreshRules();
       showSuccess("Regla desactivada exitosamente");
     } catch (e) {
-      showError("No se pudo desactivar la regla");
+      showError(
+        e instanceof Error ? e.message : "No se pudo desactivar la regla",
+      );
     }
   }
 
@@ -199,35 +180,35 @@ export function CommissionsPage() {
     }
 
     try {
-      const res = await fetch(`/api/commissions/${ruleToActivate.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: "active",
-          validTo: null,
-          updatedBy: "Owner"
-        })
+      const res = await v2Client.updateCommissionRule(ruleToActivate.id, {
+        status: "active",
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(res.message);
       await refreshRules();
       showSuccess("Regla activada de vuelta");
     } catch (e) {
-      showError("No se pudo activar la regla");
+      showError(e instanceof Error ? e.message : "No se pudo activar la regla");
     }
   }
 
   async function confirmDeleteRule() {
-    if (!ruleToDelete || ruleToDelete.hasBeenApplied || ruleToDelete.replacedByRuleId) {
+    if (
+      !ruleToDelete ||
+      ruleToDelete.hasBeenApplied ||
+      ruleToDelete.replacedByRuleId
+    ) {
       return;
     }
 
     try {
-      const res = await fetch(`/api/commissions/${ruleToDelete.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error();
+      const res = await v2Client.deleteCommissionRule(ruleToDelete.id);
+      if (!res.ok) throw new Error(res.message);
       await refreshRules();
       showSuccess("Regla eliminada exitosamente");
     } catch (e) {
-      showError("No se pudo eliminar la regla");
+      showError(
+        e instanceof Error ? e.message : "No se pudo eliminar la regla",
+      );
     } finally {
       closeDeleteDialog();
     }
@@ -242,7 +223,7 @@ export function CommissionsPage() {
           <button
             type="button"
             onClick={() => openDialog({ mode: "add", rule: null })}
-            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white transition hover:bg-[#1D4ED8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-2"
+            className="btn-primary inline-flex min-h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Agregar rango
@@ -261,15 +242,20 @@ export function CommissionsPage() {
         <CommissionSummary rules={rules} operationType={operationType} />
 
         {validation.errors.length > 0 && (
-          <section className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-            <p className="text-sm font-semibold text-red-800">
-              Hay problemas en la configuración actual.
-            </p>
-            <ul className="mt-2 space-y-1 text-sm text-red-700">
-              {validation.errors.map((error, index) => (
-                <li key={`${error.code}-${index}`}>{error.message}</li>
-              ))}
-            </ul>
+          <section className="cc-panel-inset rounded-xl border-rose-200 px-4 py-3 dark:border-rose-500/40">
+            <div className="flex items-start gap-3">
+              <IconBadge icon={AlertTriangle} tone="rose" size="xs" />
+              <div>
+                <p className="text-sm font-semibold text-rose-800 dark:text-rose-300">
+                  Hay problemas en la configuración actual.
+                </p>
+                <ul className="mt-1.5 space-y-1 text-sm text-rose-700 dark:text-rose-200">
+                  {validation.errors.map((error, index) => (
+                    <li key={`${error.code}-${index}`}>{error.message}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
           </section>
         )}
 
@@ -289,11 +275,6 @@ export function CommissionsPage() {
         />
 
         <CommissionPreview rules={rules} />
-
-        <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
-          Los cambios de esta versión de demostración no se conservarán al
-          recargar. La persistencia se habilitará con la base de datos.
-        </p>
       </div>
 
       {dialogState && (

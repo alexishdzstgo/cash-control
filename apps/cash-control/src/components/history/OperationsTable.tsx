@@ -1,20 +1,25 @@
 import { Pagination } from "@/components/shared/Pagination";
-import type { Operation } from "@/types/operation";
+import { SurfaceCard } from "@/components/system";
+import { SystemIcons } from "@/components/system/icons";
+import type { HistoryOperation, Operation } from "@/types/operation";
 import { OperationRow } from "./OperationRow";
 
 type OperationsTableProps = {
-  operations: Operation[];
+  operations: HistoryOperation[];
   currentPage: number;
   totalPages: number;
   totalItems: number;
   pageSize: number;
   onPageChange: (page: number) => void;
-  onViewDetails: (operation: Operation) => void;
-  canCorrectOperation: (operation: Operation) => boolean;
-  onCorrectOperation: (operation: Operation) => void;
-  onAddClarification: (operation: Operation) => void;
+  onViewDetails: (operation: HistoryOperation) => void;
+  canCorrectOperation: (operation: HistoryOperation) => boolean;
+  onCorrectOperation: (operation: HistoryOperation) => void;
+  onAddClarification: (operation: HistoryOperation) => void;
   canDeliver: boolean;
-  onMarkAsDelivered: (operation: Operation) => void;
+  onMarkAsDelivered: (operation: HistoryOperation) => void;
+  onManageOtherMovement?: (operation: HistoryOperation) => void;
+  onManageAdministrativeMovement?: (operation: HistoryOperation) => void;
+  onOpenReceipt?: (operation: Operation) => void;
 };
 
 export function OperationsTable({
@@ -30,12 +35,21 @@ export function OperationsTable({
   onAddClarification,
   canDeliver,
   onMarkAsDelivered,
+  onManageOtherMovement,
+  onManageAdministrativeMovement,
+  onOpenReceipt,
 }: OperationsTableProps) {
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <SurfaceCard
+      title="Operaciones registradas"
+      subtitle={`${totalItems} ${totalItems === 1 ? "operación encontrada" : "operaciones encontradas"}`}
+      icon={SystemIcons.history}
+      iconTone="violet"
+      noPadding
+    >
       <div className="overflow-x-auto">
         <table className="w-full min-w-[980px] text-left text-sm">
-          <thead className="bg-slate-100 text-xs uppercase text-slate-500 font-semibold tracking-wide">
+          <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-900/60 dark:text-slate-400">
             <tr>
               <th className="px-4 py-3">Tipo</th>
               <th className="px-4 py-3">Folio</th>
@@ -48,7 +62,7 @@ export function OperationsTable({
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70">
             {operations.map((operation) => (
               <OperationRow
                 key={operation.id}
@@ -59,6 +73,9 @@ export function OperationsTable({
                 onAddClarification={onAddClarification}
                 canDeliver={canDeliver}
                 onMarkAsDelivered={onMarkAsDelivered}
+                onManageOtherMovement={onManageOtherMovement}
+                onManageAdministrativeMovement={onManageAdministrativeMovement}
+                onOpenReceipt={onOpenReceipt}
               />
             ))}
 
@@ -66,7 +83,7 @@ export function OperationsTable({
               <tr>
                 <td
                   colSpan={8}
-                  className="px-4 py-10 text-center text-slate-500"
+                  className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                 >
                   No se encontraron operaciones.
                 </td>
@@ -82,6 +99,6 @@ export function OperationsTable({
         pageSize={pageSize}
         onPageChange={onPageChange}
       />
-    </div>
+    </SurfaceCard>
   );
 }

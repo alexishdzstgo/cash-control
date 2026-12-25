@@ -57,7 +57,7 @@ export function UserPinStep({
         return;
       }
 
-      const response = await fetch("/api/workstation/verify-pin", {
+      const response = await fetch("/api/v2/workstation/verify-pin", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -71,14 +71,22 @@ export function UserPinStep({
       const data: {
         ok: boolean;
         valid?: boolean;
+        data?: { valid?: boolean };
         error?: string;
+        message?: string;
       } = await response.json();
 
       if (!response.ok || !data.ok) {
-        throw new Error(data.error ?? "No se pudo verificar el PIN.");
+        setError(data.message ?? data.error ?? "No se pudo verificar el PIN.");
+        return;
       }
 
-      if (!data.valid) {
+      const isValid =
+        typeof data.data?.valid === "boolean"
+          ? data.data.valid
+          : Boolean(data.valid);
+
+      if (!isValid) {
         setError("PIN incorrecto. Intenta de nuevo.");
         return;
       }
@@ -104,10 +112,10 @@ export function UserPinStep({
         <div className="flex items-center gap-3">
           <UserAvatar name={selectedUserName} avatar={selectedUserAvatar} />
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Usuario seleccionado
             </p>
-            <p className="text-lg font-bold text-slate-900">
+            <p className="text-lg font-bold text-slate-900 dark:text-white">
               {selectedUserName}
             </p>
           </div>
@@ -119,7 +127,7 @@ export function UserPinStep({
           htmlFor="user-pin"
           className="cc-form-label mb-2 block text-sm font-semibold"
         >
-          Ingresa tu PIN de 4 digitos
+          Ingresa tu PIN de 4 dígitos
         </label>
         <input
           id="user-pin"
@@ -134,24 +142,28 @@ export function UserPinStep({
           aria-invalid={error ? "true" : undefined}
           className={`field-input block max-w-[180px] text-center text-2xl tracking-[0.5em] ${
             error
-              ? "border-red-300 focus:border-red-400 focus:ring-red-200"
+              ? "border-rose-300 focus:border-rose-400 focus:ring-rose-500/20 dark:border-rose-500/50"
               : ""
           }`}
           placeholder="••••"
         />
 
         {error && (
-          <p id="pin-error" className="mt-2 text-sm text-red-600" role="alert">
+          <p
+            id="pin-error"
+            className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
+            role="alert"
+          >
             {error}
           </p>
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-5">
+      <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-5 dark:border-slate-700">
         <button
           type="button"
           onClick={onBack}
-          className="text-sm font-medium text-slate-600 hover:text-slate-900"
+          className="text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
         >
           No soy {selectedUserName}
         </button>

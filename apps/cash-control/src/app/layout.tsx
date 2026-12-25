@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist_Mono, Manrope } from "next/font/google";
 import "./globals.css";
 import { FinancialAlertsProvider } from "@/components/bank-alerts/FinancialAlertsContext";
 import { BusinessFundsProvider } from "@/components/business-funds/BusinessFundsContext";
@@ -9,11 +9,13 @@ import { MockSessionProvider } from "@/components/session/MockSessionContext";
 import { SettingsProvider } from "@/components/settings/SettingsContext";
 import { NotificationProvider } from "@/components/shared/NotificationProvider";
 import { ShiftProvider } from "@/components/shifts/ShiftContext";
+import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { TerminalSessionProvider } from "@/features/session/TerminalSessionContext";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const manrope = Manrope({
+  variable: "--font-manrope",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
 });
 
 const geistMono = Geist_Mono({
@@ -30,6 +32,8 @@ export const metadata: Metadata = {
     "Sistema para el control de depósitos, retiros y operaciones de caja.",
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var k="cash-control:theme";var s=localStorage.getItem(k);var d=s==="dark"||(s!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;if(d){r.classList.add("dark");r.style.colorScheme="dark";}else{r.classList.remove("dark");r.style.colorScheme="light";}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -38,26 +42,35 @@ export default function RootLayout({
   return (
     <html
       lang="es-MX"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
+      className={`${manrope.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="h-full">
-        <CommissionRulesProvider>
-          <MockSessionProvider>
-            <TerminalSessionProvider>
-              <ShiftProvider>
-                <BusinessFundsProvider>
-                  <FinancialAlertsProvider>
-                    <ReceiptPreferencesProvider>
-                      <SettingsProvider>
-                        <NotificationProvider>{children}</NotificationProvider>
-                      </SettingsProvider>
-                    </ReceiptPreferencesProvider>
-                  </FinancialAlertsProvider>
-                </BusinessFundsProvider>
-              </ShiftProvider>
-            </TerminalSessionProvider>
-          </MockSessionProvider>
-        </CommissionRulesProvider>
+      <head>
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: inline theme bootstrap prevents FOUC */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
+      <body className="h-full" suppressHydrationWarning>
+        <ThemeProvider>
+          <CommissionRulesProvider>
+            <MockSessionProvider>
+              <TerminalSessionProvider>
+                <ShiftProvider>
+                  <BusinessFundsProvider>
+                    <FinancialAlertsProvider>
+                      <ReceiptPreferencesProvider>
+                        <SettingsProvider>
+                          <NotificationProvider>
+                            {children}
+                          </NotificationProvider>
+                        </SettingsProvider>
+                      </ReceiptPreferencesProvider>
+                    </FinancialAlertsProvider>
+                  </BusinessFundsProvider>
+                </ShiftProvider>
+              </TerminalSessionProvider>
+            </MockSessionProvider>
+          </CommissionRulesProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

@@ -1,24 +1,26 @@
 "use client";
 
+import Link from "next/link";
+import { useMemo } from "react";
+import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
+import { useMockSession } from "@/components/session/MockSessionContext";
+import { PageHeader } from "@/components/shared/PageHeader";
+import { IconBadge } from "@/components/system";
 import {
   AlertCircle,
   AlertOctagon,
   ArrowRight,
   CheckCircle2,
   Eye,
-} from "lucide-react";
-import Link from "next/link";
-import { useMemo } from "react";
-import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
-import { useMockSession } from "@/components/session/MockSessionContext";
-import { PageHeader } from "@/components/shared/PageHeader";
+} from "@/components/system/icons";
 import { getEditedOperations } from "@/lib/audit";
-import { type FinancialAlert } from "@/lib/financialAlerts";
+import type { FinancialAlert } from "@/lib/financialAlerts";
 import { formatCurrency } from "@/lib/formatters";
 import { AlertConfigurationSummary } from "./AlertConfigurationSummary";
 import { alertToneStyles } from "./alertToneStyles";
 import { BankAlertCard } from "./BankAlertCard";
 import { useFinancialAlerts } from "./FinancialAlertsContext";
+import { FinancialAlertsSummary } from "./FinancialAlertsSummary";
 import { MovementVisibilityPanel } from "./MovementVisibilityPanel";
 
 type AttentionLevel = "critical" | "warning" | "review";
@@ -54,25 +56,28 @@ export function BankAlertsPage() {
         title="Alertas"
         description="Revisa situaciones que pueden afectar la operación del negocio."
         action={
-          <Link href="/balances" className="btn-secondary min-h-10">
-            Ver Caja y bancos
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
+          isOwner ? (
+            <Link href="/balances" className="btn-secondary min-h-10">
+              Ver Caja y bancos
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          ) : undefined
         }
       />
 
       <div className="space-y-6">
+        <FinancialAlertsSummary overview={overview} />
+
         <AttentionSection items={attentionItems} />
 
         <section>
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h2 className="text-lg font-semibold text-surface-text-primary">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Estado para operar
               </h2>
-              <p className="mt-0.5 text-sm text-surface-text-secondary">
-                Caja física y bancos evaluados con el dinero disponible para
-                operar.
+              <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+                Caja 1 y bancos evaluados con el dinero disponible para operar.
               </p>
             </div>
             {isOwner && (
@@ -96,25 +101,6 @@ export function BankAlertsPage() {
         </section>
 
         <MovementVisibilityPanel resources={overview.resources} />
-
-        <section
-          className={`rounded-lg border p-4 text-sm ${alertToneStyles.review.softPanel}`}
-        >
-          <div className="flex gap-3">
-            <AlertCircle
-              className="mt-0.5 h-4 w-4 shrink-0"
-              aria-hidden="true"
-            />
-            <div>
-              <p className="font-semibold">Alertas preparadas para corte</p>
-              <p className="mt-1 text-surface-text-secondary">
-                La pantalla ya reserva el lugar funcional para faltantes o
-                sobrantes del último corte. Falta una fuente persistida de
-                cierres anteriores para activar esa alerta sin inventar datos.
-              </p>
-            </div>
-          </div>
-        </section>
       </div>
     </div>
   );
@@ -123,18 +109,14 @@ export function BankAlertsPage() {
 function AttentionSection({ items }: { items: AttentionItem[] }) {
   if (items.length === 0) {
     return (
-      <section
-        className={`rounded-lg border p-5 ${alertToneStyles.success.softPanel}`}
-      >
+      <section className="cc-surface-card p-5 border-l-4 border-l-emerald-500">
         <div className="flex items-start gap-3">
-          <CheckCircle2
-            className={`mt-0.5 h-5 w-5 ${alertToneStyles.success.text}`}
-          />
+          <IconBadge icon={CheckCircle2} tone="mint" size="sm" />
           <div>
-            <h2 className="text-lg font-semibold text-surface-text-primary">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
               Todo está en orden
             </h2>
-            <p className="mt-1 text-sm text-surface-text-secondary">
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               No hay alertas que requieran atención.
             </p>
           </div>
@@ -150,7 +132,7 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
   return (
     <section>
       <div className="mb-4">
-        <h2 className="text-lg font-semibold text-surface-text-primary">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white">
           {items.length}{" "}
           {items.length === 1 ? "situación necesita" : "situaciones necesitan"}{" "}
           tu atención
@@ -160,39 +142,45 @@ function AttentionSection({ items }: { items: AttentionItem[] }) {
         {sortedItems.map((item) => (
           <article
             key={item.id}
-            className={`rounded-lg border bg-white p-4 shadow-sm ${levelStyles[item.level].border}`}
+            className={`cc-surface-card p-4 ${levelStyles[item.level].border}`}
           >
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex gap-3">
-                <div
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${levelStyles[item.level].icon}`}
-                >
-                  {item.level === "critical" ? (
-                    <AlertOctagon className="h-4 w-4" aria-hidden="true" />
-                  ) : item.level === "review" ? (
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </div>
+                <IconBadge
+                  icon={
+                    item.level === "critical"
+                      ? AlertOctagon
+                      : item.level === "review"
+                        ? Eye
+                        : AlertCircle
+                  }
+                  tone={
+                    item.level === "critical"
+                      ? "rose"
+                      : item.level === "review"
+                        ? "blue"
+                        : "amber"
+                  }
+                  size="sm"
+                />
                 <div>
                   <span
                     className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase ${levelStyles[item.level].badge}`}
                   >
                     {levelStyles[item.level].label}
                   </span>
-                  <p className="mt-2 text-sm font-semibold text-surface-text-primary">
+                  <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
                     {item.subject}
                   </p>
-                  <h3 className="mt-1 text-base font-semibold text-surface-text-primary">
+                  <h3 className="mt-1 text-base font-bold text-slate-900 dark:text-white">
                     {item.title}
                   </h3>
-                  <p className="mt-1 text-sm text-surface-text-secondary">
+                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                     {item.detail}
                   </p>
                 </div>
               </div>
-              <Link href={item.href} className="btn-secondary w-fit">
+              <Link href={item.href} className="btn-secondary w-fit shrink-0">
                 {item.actionLabel}
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
@@ -235,12 +223,14 @@ function buildAttentionItems({
       subject: alert.resourceName,
       title,
       detail,
-      actionLabel: isCash
-        ? "Ver Caja y bancos"
-        : isMovement
-          ? "Ver banco"
-          : "Ver banco",
-      href: "/balances",
+      actionLabel: showAmounts
+        ? isCash
+          ? "Ver Caja y bancos"
+          : isMovement
+            ? "Ver banco"
+            : "Ver banco"
+        : "Ir a Fondos",
+      href: showAmounts ? "/balances" : "/business-funds",
     };
   });
 
@@ -266,8 +256,8 @@ function buildAttentionItems({
 function getAlertTitle(alert: FinancialAlert): string {
   if (alert.resourceType === "cash") {
     return alert.severity === "critical"
-      ? "Caja física en estado crítico"
-      : "Caja física con poco dinero disponible";
+      ? "Caja 1 en estado crítico"
+      : "Caja 1 con poco dinero disponible";
   }
 
   if (alert.type === "movement_limit_reached") {

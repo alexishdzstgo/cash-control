@@ -15,8 +15,7 @@ type PersonNameFieldProps = {
   colorVariant?: "withdrawal" | "deposit" | "neutral";
 };
 
-const baseInputClass =
-  "field-input px-4 py-3";
+const baseInputClass = "field-input px-4 py-3";
 
 export function PersonNameField({
   id,
@@ -34,7 +33,7 @@ export function PersonNameField({
     <div className={className}>
       <label
         htmlFor={id}
-        className="mb-2 block text-sm font-semibold text-slate-700"
+        className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
       >
         {label}
       </label>
@@ -48,13 +47,17 @@ export function PersonNameField({
         disabled={disabled}
         required={required}
         autoComplete={autoComplete}
+        autoCapitalize="words"
         className={baseInputClass}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : undefined}
       />
 
       {error && (
-        <p id={`${id}-error`} className="mt-2 text-sm font-medium text-red-600">
+        <p
+          id={`${id}-error`}
+          className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
+        >
           {error}
         </p>
       )}

@@ -1,14 +1,12 @@
 "use client";
 
-import { RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
-import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { useNotification } from "@/components/shared/NotificationProvider";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { SuccessDialog } from "@/components/shared/SuccessDialog";
 import type {
   BusinessSettings,
   OperationSettings,
+  SettingsState,
   SystemSettings,
 } from "@/types/settings";
 import { BusinessSettingsCard } from "./BusinessSettingsCard";
@@ -19,40 +17,29 @@ import { SecuritySettingsCard } from "./SecuritySettingsCard";
 import { useSettings } from "./SettingsContext";
 import { SystemInformationCard } from "./SystemInformationCard";
 import { SystemSettingsCard } from "./SystemSettingsCard";
-import { initialSettingsState } from "./settingsMockData";
 
 type EditableSection = "business" | "system" | "operation";
 
-const successDescription =
-  "Los cambios se mantendrán en esta sesión mock y serán permanentes cuando el sistema esté conectado a la base de datos.";
-
-type SuccessState = {
-  title: string;
-  description: string;
-} | null;
-
 function buildFolioPreview(prefix: string, length: number, seed: number) {
-  return `${prefix}-${String(seed).padStart(length, "0")}`;
+  const cleanPrefix = prefix.trim().toUpperCase() || "OP";
+  return `${cleanPrefix}-${String(seed).padStart(length, "0")}`;
 }
 
 export function SettingsPage() {
-  const { resetFinancialState } = useBusinessFunds();
-  const { settings, setSettings } = useSettings();
+  const { settings, saveSettings, isSaving } = useSettings();
+  const { showSuccess, showError } = useNotification();
   const [editingSection, setEditingSection] = useState<EditableSection | null>(
     null,
   );
   const [businessDraft, setBusinessDraft] = useState<BusinessSettings>(
-    initialSettingsState.business,
+    settings.business,
   );
   const [systemDraft, setSystemDraft] = useState<SystemSettings>(
-    initialSettingsState.system,
+    settings.system,
   );
   const [operationDraft, setOperationDraft] = useState<OperationSettings>(
-    initialSettingsState.operation,
+    settings.operation,
   );
-  const [successState, setSuccessState] = useState<SuccessState>(null);
-  const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
-  const isDevelopment = process.env.NODE_ENV !== "production";
 
   const dialogTitle = useMemo(() => {
     if (editingSection === "business") {
@@ -81,22 +68,25 @@ export function SettingsPage() {
   }
 
   function closeEditor() {
+    if (isSaving) return;
     setEditingSection(null);
   }
 
-  function saveEditor() {
+  async function handleSaveEditor() {
+    let nextSettings: SettingsState = settings;
+
     if (editingSection === "business") {
-      setSettings((current) => ({ ...current, business: businessDraft }));
+      nextSettings = { ...settings, business: businessDraft };
     }
     if (editingSection === "system") {
-      setSettings((current) => ({ ...current, system: systemDraft }));
+      nextSettings = { ...settings, system: systemDraft };
     }
     if (editingSection === "operation") {
       const normalizedLength = Math.min(
         12,
         Math.max(1, operationDraft.folioLength),
       );
-      const normalizedOperation = {
+      const normalizedOperation: OperationSettings = {
         ...operationDraft,
         folioLength: normalizedLength,
         depositPreview: buildFolioPreview(
@@ -109,35 +99,35 @@ export function SettingsPage() {
           normalizedLength,
           231,
         ),
+        otherPrefix: operationDraft.otherPrefix || "OTR",
+        otherPreview: buildFolioPreview(
+          operationDraft.otherPrefix || "OTR",
+          normalizedLength,
+          42,
+        ),
       };
       setOperationDraft(normalizedOperation);
-      setSettings((current) => ({
-        ...current,
+      nextSettings = {
+        ...settings,
         operation: normalizedOperation,
-      }));
+      };
     }
-    setEditingSection(null);
-    setSuccessState({
-      title: "Configuración actualizada correctamente.",
-      description: successDescription,
-    });
-  }
 
-  function confirmResetFinancialState() {
-    resetFinancialState();
-    setIsResetConfirmOpen(false);
-    setSuccessState({
-      title: "Datos de prueba restablecidos.",
-      description:
-        "El módulo financiero volvió al estado inicial: caja, bancos, operaciones, pendientes, comisiones operadas y movimientos administrativos en cero.",
-    });
+    const result = await saveSettings(nextSettings);
+    if (!result.ok) {
+      showError(result.error ?? "No se pudo guardar la configuración.");
+      return;
+    }
+
+    setEditingSection(null);
+    showSuccess("Configuración guardada correctamente en la base de datos.");
   }
 
   return (
     <>
       <PageHeader
         title="Centro de configuración"
-        description="Personaliza el comportamiento general del sistema y consulta el estado de sus principales configuraciones."
+        description="Personaliza la identidad del negocio, preferencias regionales y parámetros operativos guardados en el sistema."
       />
 
       <div className="grid gap-6 xl:grid-cols-2">
@@ -156,17 +146,14 @@ export function SettingsPage() {
         <ModulesSummaryCard />
         <SecuritySettingsCard />
         <SystemInformationCard />
-        {isDevelopment && (
-          <DevelopmentToolsCard onReset={() => setIsResetConfirmOpen(true)} />
-        )}
       </div>
 
       <ConfigEditDialog
         isOpen={editingSection !== null}
         title={dialogTitle}
-        description="Ajusta la configuración mock. La persistencia real queda pendiente para Supabase."
+        description="Los cambios se guardarán de forma permanente en la configuración del negocio."
         onClose={closeEditor}
-        onSave={saveEditor}
+        onSave={() => void handleSaveEditor()}
       >
         {editingSection === "business" && (
           <BusinessSettingsFields
@@ -184,50 +171,7 @@ export function SettingsPage() {
           />
         )}
       </ConfigEditDialog>
-
-      <SuccessDialog
-        isOpen={successState !== null}
-        title={successState?.title ?? ""}
-        description={successState?.description ?? ""}
-        onClose={() => setSuccessState(null)}
-      />
-
-      <ConfirmDialog
-        isOpen={isResetConfirmOpen}
-        title="Restablecer datos de prueba"
-        description="Esta acción dejará en cero caja, bancos, operaciones, pendientes, comisiones operadas y movimientos administrativos. No eliminará usuarios, bancos configurados, reglas ni configuración del sistema."
-        confirmLabel="Restablecer datos"
-        cancelLabel="Cancelar"
-        onConfirm={confirmResetFinancialState}
-        onCancel={() => setIsResetConfirmOpen(false)}
-      />
     </>
-  );
-}
-
-function DevelopmentToolsCard({ onReset }: { onReset: () => void }) {
-  return (
-    <section className="rounded-xl border border-dashed border-slate-300 bg-white p-5 shadow-sm xl:col-span-2">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-950">
-            Herramientas de desarrollo
-          </h2>
-          <p className="mt-1 text-sm leading-6 text-slate-500">
-            Restablece los datos operativos mock para iniciar una prueba desde
-            el Día 1.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onReset}
-          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 focus-visible:ring-offset-2"
-        >
-          <RotateCcw className="h-4 w-4" aria-hidden="true" />
-          Restablecer datos
-        </button>
-      </div>
-    </section>
   );
 }
 
@@ -240,12 +184,14 @@ type FieldProps = {
 function TextField({ label, value, onChange }: FieldProps) {
   return (
     <label className="block">
-      <span className="text-sm font-medium text-slate-700">{label}</span>
+      <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+        {label}
+      </span>
       <input
         type="text"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100"
+        className="field-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
       />
     </label>
   );
@@ -280,11 +226,6 @@ function BusinessSettingsFields({
         value={draft.phone}
         onChange={(phone) => onChange({ ...draft, phone })}
       />
-      <TextField
-        label="Logo"
-        value={draft.logoPlaceholder}
-        onChange={(logoPlaceholder) => onChange({ ...draft, logoPlaceholder })}
-      />
     </div>
   );
 }
@@ -314,18 +255,15 @@ function SystemSettingsFields({
         onChange={(timezone) => onChange({ ...draft, timezone })}
       />
       <TextField
-        label="Formato fecha"
+        label="Formato de fecha"
         value={draft.dateFormat}
         onChange={(dateFormat) => onChange({ ...draft, dateFormat })}
       />
       <TextField
-        label="Formato hora"
+        label="Formato de hora"
         value={draft.timeFormat}
         onChange={(timeFormat) => onChange({ ...draft, timeFormat })}
       />
-      <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm leading-6 text-blue-700">
-        Los cambios se conservarán cuando el sistema utilice una base de datos.
-      </p>
     </div>
   );
 }
@@ -341,7 +279,7 @@ function OperationSettingsFields({
 
   return (
     <div className="space-y-4">
-      <label className="flex items-start gap-3 rounded-lg border border-slate-200 px-3 py-3">
+      <label className="cc-panel-inset flex cursor-pointer items-start gap-3 rounded-xl px-3.5 py-3">
         <input
           type="checkbox"
           checked={draft.carryFinalCashToNextShift}
@@ -351,31 +289,36 @@ function OperationSettingsFields({
               carryFinalCashToNextShift: event.target.checked,
             })
           }
-          className="mt-1 h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+          className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
         />
         <span>
-          <span className="block text-sm font-medium text-slate-700">
-            Caja disponible final pasa automáticamente al siguiente turno
+          <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200">
+            Caja 1 final pasa automáticamente al siguiente turno
           </span>
-          <span className="mt-1 block text-sm text-slate-500">
-            Indicador visual mock; no cambia la lógica actual de turnos.
+          <span className="mt-1 block text-sm text-slate-500 dark:text-slate-400">
+            El saldo teórico de cierre sirve como apertura del siguiente turno.
           </span>
         </span>
       </label>
       <TextField
-        label="Prefijo depósitos"
+        label="Prefijo de depósitos"
         value={draft.depositPrefix}
         onChange={(depositPrefix) => onChange({ ...draft, depositPrefix })}
       />
       <TextField
-        label="Prefijo retiros"
+        label="Prefijo de retiros"
         value={draft.withdrawalPrefix}
         onChange={(withdrawalPrefix) =>
           onChange({ ...draft, withdrawalPrefix })
         }
       />
+      <TextField
+        label="Prefijo de otros"
+        value={draft.otherPrefix || "OTR"}
+        onChange={(otherPrefix) => onChange({ ...draft, otherPrefix })}
+      />
       <label className="block">
-        <span className="text-sm font-medium text-slate-700">
+        <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
           Longitud del folio
         </span>
         <input
@@ -389,7 +332,7 @@ function OperationSettingsFields({
               folioLength: Number(event.target.value) || 1,
             })
           }
-          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100"
+          className="field-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums"
         />
       </label>
     </div>

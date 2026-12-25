@@ -1,14 +1,16 @@
-import { Banknote } from "lucide-react";
+import { SurfaceCard, SystemIcons } from "@/components/system";
 import { formatCurrency } from "@/lib/formatters";
-import type { CashBalance } from "@/types/balance";
+import type { CashBalance, CashReserveBalance } from "@/types/balance";
 
 type CashBalanceCardProps = {
   cash: CashBalance;
+  cashReserve?: CashReserveBalance;
   onViewReserved: () => void;
 };
 
 export function CashBalanceCard({
   cash,
+  cashReserve,
   onViewReserved,
 }: CashBalanceCardProps) {
   const reservedBalance = cash.reservedOperations.reduce(
@@ -19,92 +21,110 @@ export function CashBalanceCard({
   const withdrawalCount = cash.reservedOperations.length;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-          <Banknote className="h-5 w-5" aria-hidden="true" />
-        </div>
-        <div>
-          <h3 className="text-sm font-medium text-slate-500">
-            Efectivo en caja
-          </h3>
-        </div>
-      </div>
-
-      <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
-            Saldo físico
-          </p>
-          <p className="mt-1 text-lg font-semibold text-slate-900 tabular-nums">
-            {formatCurrency(cash.physicalBalance)}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
-            Reservado
-          </p>
-          <p className="mt-1 text-lg font-semibold text-amber-700 tabular-nums">
-            {formatCurrency(reservedBalance)}
-          </p>
-          {reservedBalance > 0 && (
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Comprometido en retiros pendientes
-            </p>
-          )}
-        </div>
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
-            Disponible
-          </p>
-          <p className="mt-1 text-lg font-semibold text-emerald-700 tabular-nums">
-            {formatCurrency(available)}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-5 flex flex-wrap gap-x-6 gap-y-1 border-t border-slate-100 pt-4 text-xs text-slate-500">
-        <span>
-          Turno actual:{" "}
-          <span className="font-medium text-slate-700">
-            {cash.shiftName}
-          </span>
-        </span>
-        <span>
-          Responsable:{" "}
-          <span className="font-medium text-slate-700">
-            {cash.responsibleName}
-          </span>
-        </span>
-        <span>
-          Última actualización:{" "}
-          <span className="font-medium text-slate-700">
-            {cash.updatedAt}
-          </span>
-        </span>
-      </div>
-
-      <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
-        {withdrawalCount > 0 ? (
-          <>
-            <p className="text-sm text-slate-500">
-              <span className="font-medium text-slate-700">
-                {withdrawalCount}
-              </span>{" "}
-              {withdrawalCount === 1 ? "retiro pendiente" : "retiros pendientes"}
-            </p>
+    <div className="grid gap-4 lg:grid-cols-[1.5fr_1fr]">
+      <SurfaceCard
+        title="Caja 1 (Operativa)"
+        subtitle="Efectivo físico en charola de mostrador, apartado y disponible"
+        icon={SystemIcons.wallet}
+        iconTone="mint"
+        action={
+          withdrawalCount > 0 ? (
             <button
               type="button"
               onClick={onViewReserved}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-800"
+              className="btn-secondary text-xs"
             >
-              Ver retiros pendientes
+              Ver retiros pendientes ({withdrawalCount})
             </button>
-          </>
-        ) : (
-          <p className="text-sm text-slate-400">Sin fondos reservados</p>
-        )}
-      </div>
+          ) : (
+            <span className="cc-status-ok cc-status-ok-text inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold">
+              <span className="cc-status-ok-dot h-1.5 w-1.5 rounded-full" />
+              Sin fondos reservados
+            </span>
+          )
+        }
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="cc-panel-inset rounded-xl p-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Saldo físico
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+              {formatCurrency(cash.physicalBalance)}
+            </p>
+          </div>
+
+          <div className="cc-panel-inset rounded-xl p-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Reservado
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
+              {formatCurrency(reservedBalance)}
+            </p>
+            {reservedBalance > 0 && (
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Comprometido en retiros pendientes
+              </p>
+            )}
+          </div>
+
+          <div className="cc-panel-inset rounded-xl p-4">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Disponible
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {formatCurrency(available)}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1 border-t border-[var(--border)] pt-4 text-xs text-slate-500 dark:text-slate-400">
+          <span>
+            Turno actual:{" "}
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              {cash.shiftName}
+            </span>
+          </span>
+          <span>
+            Responsable:{" "}
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              {cash.responsibleName}
+            </span>
+          </span>
+          <span>
+            Última actualización:{" "}
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              {cash.updatedAt}
+            </span>
+          </span>
+        </div>
+      </SurfaceCard>
+
+      <SurfaceCard
+        title={cashReserve?.name || "Caja 2"}
+        subtitle="Colchón en efectivo incluido en Disponible total"
+        icon={SystemIcons.savings}
+        iconTone="violet"
+      >
+        <div className="cc-panel-inset rounded-xl p-4">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Saldo físico en respaldo
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-violet-700 dark:text-violet-300 tabular-nums">
+            {formatCurrency(cashReserve?.balance ?? 0)}
+          </p>
+        </div>
+
+        <p className="mt-4 border-t border-[var(--border)] pt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Para mover efectivo desde o hacia{" "}
+          <strong className="text-slate-700 dark:text-slate-200">Caja 2</strong>{" "}
+          (hacia Caja 1 o a un banco), utiliza{" "}
+          <strong className="text-slate-700 dark:text-slate-200">
+            Fondos del negocio → Traslado interno
+          </strong>
+          . Se cuenta físicamente en el Corte de caja.
+        </p>
+      </SurfaceCard>
     </div>
   );
 }

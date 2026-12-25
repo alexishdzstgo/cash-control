@@ -1,8 +1,12 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { AmountField } from "@/components/shared/AmountField";
 import { BankSelect } from "@/components/shared/BankSelect";
 import { PersonNameField } from "@/components/shared/PersonNameField";
+import { SurfaceCard } from "@/components/system";
+import { Clock3, SystemIcons } from "@/components/system/icons";
+import { capitalizeWordsInput } from "@/lib/formatters";
 import { getValidationFieldProps } from "@/lib/formValidationFocus";
 import { pendingWithdrawalReasonOptions } from "@/lib/pendingWithdrawalReasons";
 import type {
@@ -17,40 +21,43 @@ type WithdrawalFormProps = {
   formData: WithdrawalFormData;
   errors?: Partial<Record<keyof WithdrawalFormData, string>>;
   onFormDataChange: (data: WithdrawalFormData) => void;
+  footer?: ReactNode;
 };
 
 const inputClass =
-  "field-input px-4 py-3 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500";
+  "field-input px-4 py-3 disabled:cursor-not-allowed disabled:opacity-60";
 
-const labelClass = "mb-2 block text-sm font-semibold text-slate-700";
+const labelClass =
+  "mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200";
 
 const commissionModeOptions: Array<{
   value: WithdrawalCommissionMode;
   label: string;
   description: string;
 }> = [
-    {
-      value: "deposited",
-      label: "Comision depositada por el cliente",
-      description: "La comision se recibio en el banco de recepcion.",
-    },
-    {
-      value: "cash",
-      label: "Comision pagada en efectivo",
-      description: "La comision se recibio en caja fisica.",
-    },
-    {
-      value: "deducted",
-      label: "Comision descontada del retiro",
-      description: "La comision se descuenta del efectivo entregado.",
-    },
-  ];
+  {
+    value: "deposited",
+    label: "Comisión depositada por el cliente",
+    description: "La comisión se recibió en el banco de recepción.",
+  },
+  {
+    value: "cash",
+    label: "Comisión pagada en efectivo",
+    description: "La comisión se recibió en Caja 1.",
+  },
+  {
+    value: "deducted",
+    label: "Comisión descontada del retiro",
+    description: "La comisión se descuenta del efectivo entregado.",
+  },
+];
 
 export function WithdrawalForm({
   mode,
   formData,
   errors = {},
   onFormDataChange,
+  footer,
 }: WithdrawalFormProps) {
   function updateField<Key extends keyof WithdrawalFormData>(
     field: Key,
@@ -63,24 +70,15 @@ export function WithdrawalForm({
   }
 
   return (
-    <section
-      className={`rounded-2xl border p-6 shadow-sm ${mode === "pending"
-          ? "border-violet-200 bg-violet-50"
-          : "border-slate-200 bg-white"
-        }`}
+    <SurfaceCard
+      title="Datos del retiro"
+      subtitle="Captura el identificador bancario y los datos del retiro."
+      icon={mode === "pending" ? Clock3 : SystemIcons.withdrawal}
+      iconTone={mode === "pending" ? "violet" : "mint"}
+      className={
+        mode === "pending" ? "border-violet-300 dark:border-violet-500/40" : ""
+      }
     >
-      <div className="mb-6">
-        <p className="text-sm font-semibold text-slate-500">
-          Informacion de la operacion
-        </p>
-        <h2 className="mt-1 text-lg font-semibold text-slate-900">
-          Datos del retiro
-        </h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Captura el identificador bancario y los datos del retiro.
-        </p>
-      </div>
-
       <div className="grid gap-5 md:grid-cols-2">
         <AmountField
           id="withdrawal-amount"
@@ -98,7 +96,7 @@ export function WithdrawalForm({
         <div>
           <label htmlFor="withdrawal-bank-folio" className={labelClass}>
             Folio o referencia bancaria
-            <span className="ml-1 text-red-500">*</span>
+            <span className="ml-1 text-rose-500">*</span>
           </label>
           <input
             id="withdrawal-bank-folio"
@@ -115,12 +113,12 @@ export function WithdrawalForm({
           {errors.bankFolio && (
             <p
               id="withdrawal-bank-folio-error"
-              className="mt-2 text-sm font-medium text-red-600"
+              className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
             >
               {errors.bankFolio}
             </p>
           )}
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
             Ingresa el identificador generado por la aplicación bancaria.
           </p>
         </div>
@@ -129,7 +127,7 @@ export function WithdrawalForm({
           id="withdrawal-bank"
           value={formData.bank}
           onChange={(value) => updateField("bank", value)}
-          label="Banco de recepcion"
+          label="Banco de recepción"
           colorVariant="withdrawal"
           required
           error={errors.bank}
@@ -139,7 +137,9 @@ export function WithdrawalForm({
           <PersonNameField
             id="withdrawal-receiver"
             value={formData.receiverName}
-            onChange={(value) => updateField("receiverName", value)}
+            onChange={(value) =>
+              updateField("receiverName", capitalizeWordsInput(value))
+            }
             label="Nombre de quien recibe"
             placeholder="Nombre completo"
             required
@@ -160,8 +160,8 @@ export function WithdrawalForm({
             {...getValidationFieldProps("commissionMode")}
           >
             <legend className={labelClass}>
-              Forma de cobrar la comision
-              <span className="ml-1 text-red-500">*</span>
+              Forma de cobrar la comisión
+              <span className="ml-1 text-rose-500">*</span>
             </legend>
             <div className="grid gap-3 lg:grid-cols-3">
               {commissionModeOptions.map((option) => {
@@ -169,10 +169,11 @@ export function WithdrawalForm({
                 return (
                   <label
                     key={option.value}
-                    className={`rounded-xl border p-4 text-sm transition ${isSelected
-                        ? "border-brand-primary bg-blue-50 text-slate-950"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                      }`}
+                    className={`cursor-pointer rounded-xl border p-4 text-sm transition ${
+                      isSelected
+                        ? "border-blue-500 bg-blue-50/70 ring-2 ring-blue-500/20 text-slate-950 dark:border-blue-500 dark:bg-blue-500/15 dark:text-white"
+                        : "cc-panel-inset text-slate-700 hover:border-slate-300 dark:text-slate-200 dark:hover:border-slate-600"
+                    }`}
                   >
                     <input
                       type="radio"
@@ -185,7 +186,7 @@ export function WithdrawalForm({
                       className="sr-only"
                     />
                     <span className="block font-semibold">{option.label}</span>
-                    <span className="mt-1 block leading-5 text-slate-500">
+                    <span className="mt-1 block leading-5 text-slate-500 dark:text-slate-400">
                       {option.description}
                     </span>
                   </label>
@@ -195,7 +196,7 @@ export function WithdrawalForm({
             {errors.commissionMode && (
               <p
                 id="withdrawal-commission-mode-error"
-                className="mt-2 text-sm font-medium text-red-600"
+                className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
               >
                 {errors.commissionMode}
               </p>
@@ -208,7 +209,7 @@ export function WithdrawalForm({
             <div>
               <label htmlFor="withdrawal-pending-reason" className={labelClass}>
                 Motivo de pendiente
-                <span className="ml-1 text-red-500">*</span>
+                <span className="ml-1 text-rose-500">*</span>
               </label>
               <select
                 id="withdrawal-pending-reason"
@@ -237,7 +238,7 @@ export function WithdrawalForm({
               {errors.pendingReason && (
                 <p
                   id="withdrawal-pending-reason-error"
-                  className="mt-2 text-sm font-medium text-red-600"
+                  className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
                 >
                   {errors.pendingReason}
                 </p>
@@ -251,7 +252,7 @@ export function WithdrawalForm({
                   className={labelClass}
                 >
                   Especifica el motivo
-                  <span className="ml-1 text-red-500">*</span>
+                  <span className="ml-1 text-rose-500">*</span>
                 </label>
                 <textarea
                   id="withdrawal-pending-reason-details"
@@ -272,7 +273,7 @@ export function WithdrawalForm({
                 {errors.pendingReasonDetails && (
                   <p
                     id="withdrawal-pending-reason-details-error"
-                    className="mt-2 text-sm font-medium text-red-600"
+                    className="mt-2 text-sm font-medium text-rose-600 dark:text-rose-400"
                   >
                     {errors.pendingReasonDetails}
                   </p>
@@ -285,7 +286,9 @@ export function WithdrawalForm({
         <div className="md:col-span-2">
           <label htmlFor="withdrawal-observations" className={labelClass}>
             Observaciones
-            <span className="ml-1 font-normal text-slate-400">(opcional)</span>
+            <span className="ml-1 font-normal text-slate-400 dark:text-slate-500">
+              (opcional)
+            </span>
           </label>
           <textarea
             id="withdrawal-observations"
@@ -299,6 +302,12 @@ export function WithdrawalForm({
           />
         </div>
       </div>
-    </section>
+
+      {footer && (
+        <div className="mt-6 border-t border-slate-200/80 pt-5 dark:border-slate-700/80">
+          {footer}
+        </div>
+      )}
+    </SurfaceCard>
   );
 }

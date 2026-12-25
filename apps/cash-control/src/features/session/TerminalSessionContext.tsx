@@ -89,7 +89,12 @@ interface TerminalSessionContextType {
     pin: string;
   }) => Promise<{ ok: true; data: CloseShiftResult } | V2ApiError>;
 
-  refreshStatus: (businessId: string, workstationId: string) => Promise<void>;
+  refreshStatus: (
+    businessId: string,
+    workstationId: string,
+    explicitToken?: string | null,
+  ) => Promise<void>;
+  syncSessionFromStorage: () => string | null;
   clearSession: () => void;
 }
 
@@ -170,8 +175,9 @@ export function TerminalSessionProvider({
     };
   }, [effectiveBusinessId, effectiveWorkstationId]);
 
-  // Inicializar token desde sessionStorage (aislado por pestaña)
-  useEffect(() => {
+  // Sincronizar token desde sessionStorage (aislado por pestaña)
+  const syncSessionFromStorage = useCallback(() => {
+    if (typeof window === "undefined") return null;
     try {
       const stored = sessionStorage.getItem(SESSION_STORAGE_KEY);
       if (stored) {
@@ -187,21 +193,41 @@ export function TerminalSessionProvider({
             if (!effectiveWorkstationId && parsed.workstationId) {
               setEffectiveWorkstationId(parsed.workstationId);
             }
+            return parsed.token as string;
           }
         }
       }
     } catch {
       // Si sessionStorage no está disponible o falla el parseo, continuar en memoria
     }
+    return null;
   }, [effectiveWorkstationId]);
+
+  useEffect(() => {
+    syncSessionFromStorage();
+  }, [syncSessionFromStorage]);
 
   // Actualizar estado de turno y validar token contra PostgreSQL local
   const refreshStatus = useCallback(
-    async (bId: string, wId: string) => {
+    async (bId: string, wId: string, explicitToken?: string | null) => {
       setIsLoading(true);
       setError(null);
+
+      // Determinar token a validar: explícito, estado en memoria, o lectura fresca de sessionStorage
+      let activeToken =
+        explicitToken !== undefined ? explicitToken : sessionToken;
+      if (!activeToken && typeof window !== "undefined") {
+        try {
+          const stored = sessionStorage.getItem(SESSION_STORAGE_KEY);
+          if (stored) {
+            const parsed = JSON.parse(stored);
+            if (parsed.token) activeToken = parsed.token;
+          }
+        } catch {}
+      }
+
       try {
-        const res = await v2Client.getShiftStatus(bId, wId, sessionToken);
+        const res = await v2Client.getShiftStatus(bId, wId, activeToken);
         if (res.ok && res.data) {
           setHasOpenShift(res.data.hasOpenShift);
           if (res.data.shift) {
@@ -216,18 +242,33 @@ export function TerminalSessionProvider({
 
           setParticipants(res.data.participants || []);
 
-          if (res.data.sessionValid && sessionToken) {
+          if (res.data.sessionValid && activeToken) {
             setHasValidSession(true);
+            setSessionToken(activeToken);
+            if (res.data.operatorMemberId) {
+              setOperatorMemberId(res.data.operatorMemberId);
+            }
           } else {
             setHasValidSession(false);
-            // Si el servidor indica que la sesión no es válida, limpiamos el token de memoria y sessionStorage
-            if (sessionToken && !res.data.sessionValid) {
-              setSessionToken(null);
-              setOperatorMemberId(null);
-              setOperatorName(null);
+            // Solo limpiar si lo que falló es el token activo y no hay un token más reciente en sessionStorage
+            if (activeToken && !res.data.sessionValid) {
+              let currentStoredToken: string | null = null;
               try {
-                sessionStorage.removeItem(SESSION_STORAGE_KEY);
+                const stored = sessionStorage.getItem(SESSION_STORAGE_KEY);
+                if (stored) {
+                  currentStoredToken = JSON.parse(stored)?.token || null;
+                }
               } catch {}
+
+              // Si el token en storage es el mismo que falló, lo limpiamos; si es distinto (más nuevo), no lo tocamos
+              if (!currentStoredToken || currentStoredToken === activeToken) {
+                setSessionToken(null);
+                setOperatorMemberId(null);
+                setOperatorName(null);
+                try {
+                  sessionStorage.removeItem(SESSION_STORAGE_KEY);
+                } catch {}
+              }
             }
           }
         } else if (!res.ok) {
@@ -249,6 +290,32 @@ export function TerminalSessionProvider({
       void refreshStatus(effectiveBusinessId, effectiveWorkstationId);
     }
   }, [effectiveBusinessId, effectiveWorkstationId, refreshStatus]);
+
+  // Escuchar eventos de actualización de sesión dentro de la misma ventana
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleSessionUpdate = () => {
+      const token = syncSessionFromStorage();
+      if (effectiveBusinessId && effectiveWorkstationId) {
+        void refreshStatus(effectiveBusinessId, effectiveWorkstationId, token);
+      }
+    };
+    window.addEventListener(
+      "cash_control_session_updated",
+      handleSessionUpdate,
+    );
+    return () => {
+      window.removeEventListener(
+        "cash_control_session_updated",
+        handleSessionUpdate,
+      );
+    };
+  }, [
+    syncSessionFromStorage,
+    effectiveBusinessId,
+    effectiveWorkstationId,
+    refreshStatus,
+  ]);
 
   // Apertura de turno
   const openShift = useCallback(
@@ -290,7 +357,15 @@ export function TerminalSessionProvider({
           );
         } catch {}
 
-        await refreshStatus(params.businessId, params.workstationId);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("cash_control_session_updated"));
+        }
+
+        await refreshStatus(
+          params.businessId,
+          params.workstationId,
+          res.data.session_token,
+        );
       } else {
         setError(res.message);
       }
@@ -335,7 +410,15 @@ export function TerminalSessionProvider({
           );
         } catch {}
 
-        await refreshStatus(params.businessId, params.workstationId);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("cash_control_session_updated"));
+        }
+
+        await refreshStatus(
+          params.businessId,
+          params.workstationId,
+          res.data.session_token,
+        );
       } else {
         setError(res.message);
       }
@@ -369,7 +452,11 @@ export function TerminalSessionProvider({
           sessionStorage.removeItem(SESSION_STORAGE_KEY);
         } catch {}
 
-        await refreshStatus(params.businessId, params.workstationId);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("cash_control_session_updated"));
+        }
+
+        await refreshStatus(params.businessId, params.workstationId, null);
       } else {
         setError(res.message);
       }
@@ -387,6 +474,9 @@ export function TerminalSessionProvider({
     try {
       sessionStorage.removeItem(SESSION_STORAGE_KEY);
     } catch {}
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("cash_control_session_updated"));
+    }
   }, []);
 
   return (
@@ -409,6 +499,7 @@ export function TerminalSessionProvider({
         joinShift,
         closeShift,
         refreshStatus,
+        syncSessionFromStorage,
         clearSession,
       }}
     >

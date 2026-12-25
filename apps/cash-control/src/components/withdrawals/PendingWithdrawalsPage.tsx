@@ -1,16 +1,30 @@
 "use client";
 
-import { Banknote, CheckCircle2, Eye, ListChecks } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useBusinessFunds } from "@/components/business-funds/BusinessFundsContext";
 import { OperationDetailsModal } from "@/components/history/OperationDetailsModal";
+import { useReceiptPreferences } from "@/components/receipts/ReceiptPreferencesContext";
+import { PageHeader } from "@/components/shared/PageHeader";
+import { useShift } from "@/components/shifts/ShiftContext";
+import { KpiStatCard, SurfaceCard } from "@/components/system";
+import {
+  Banknote,
+  CheckCircle2,
+  Eye,
+  ListChecks,
+} from "@/components/system/icons";
 import { formatCurrency, formatDateTime } from "@/lib/formatters";
 import { getPendingWithdrawalReasonLabel } from "@/lib/pendingWithdrawalReasons";
+import { buildReceiptData } from "@/lib/receipt";
+import { printWithdrawalReceiptPdfInSameTab } from "@/lib/receiptPdf";
 import type { Operation } from "@/types/operation";
 import { PendingWithdrawalDeliveryDialog } from "./PendingWithdrawalDeliveryDialog";
 
 export function PendingWithdrawalsPage() {
   const { operations, canDeliverPendingWithdrawal } = useBusinessFunds();
+  const { currentShift } = useShift();
+  const { businessIdentity, preferences: receiptPreferences } =
+    useReceiptPreferences();
 
   const [selectedOperation, setSelectedOperation] = useState<Operation | null>(
     null,
@@ -40,26 +54,40 @@ export function PendingWithdrawalsPage() {
 
   return (
     <div className="space-y-6">
+      <PageHeader
+        title="Retiros pendientes"
+        description="Consulta los retiros apartados en sobres y confirma la entrega física del efectivo."
+        className="mb-0"
+      />
+
       <div className="grid gap-4 md:grid-cols-2">
-        <SummaryCard
-          title="Retiros pendientes"
+        <KpiStatCard
+          label="Retiros pendientes"
           value={String(pendingWithdrawals.length)}
-          description="Operaciones por entregar"
-          icon={<ListChecks className="h-5 w-5" aria-hidden="true" />}
+          meta="Operaciones por entregar"
+          icon={ListChecks}
+          tone="amber"
         />
 
-        <SummaryCard
-          title="Efectivo pendiente"
+        <KpiStatCard
+          label="Efectivo pendiente"
           value={formatCurrency(pendingAmount)}
-          description="Monto todavía no entregado"
-          icon={<Banknote className="h-5 w-5" aria-hidden="true" />}
+          meta="Monto todavía no entregado"
+          icon={Banknote}
+          tone="violet"
         />
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <SurfaceCard
+        title="Listado de retiros pendientes"
+        subtitle="Verifica el folio bancario y confirma cuando el cliente recoja el efectivo."
+        icon={ListChecks}
+        iconTone="amber"
+        noPadding
+      >
         <div className="overflow-x-auto">
           <table className="w-full min-w-[920px] text-left text-sm">
-            <thead className="bg-slate-100 text-xs uppercase text-slate-500 font-semibold tracking-wide">
+            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-900/60 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-3">Folio</th>
                 <th className="px-4 py-3 text-right">Monto</th>
@@ -71,33 +99,33 @@ export function PendingWithdrawalsPage() {
               </tr>
             </thead>
 
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70">
               {pendingWithdrawals.map((operation) => (
                 <tr
                   key={operation.id}
-                  className="bg-white transition-colors duration-200 hover:bg-slate-50/70"
+                  className="bg-white transition-colors duration-200 hover:bg-slate-50/70 dark:bg-transparent dark:hover:bg-slate-800/60"
                 >
-                  <td className="px-4 py-3 font-mono font-medium tabular-nums text-slate-800">
+                  <td className="px-4 py-3 font-mono font-medium tabular-nums text-slate-800 dark:text-slate-100">
                     {operation.bankFolio}
                   </td>
 
-                  <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900">
+                  <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900 dark:text-white">
                     {formatCurrency(operation.amount)}
                   </td>
 
-                  <td className="px-4 py-3 text-slate-600">
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                     {operation.bankFrom}
                   </td>
 
-                  <td className="px-4 py-3 text-slate-700">
+                  <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
                     {getPendingWithdrawalReasonLabel(operation)}
                   </td>
 
-                  <td className="px-4 py-3 text-slate-600">
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                     {operation.createdBy}
                   </td>
 
-                  <td className="px-4 py-3 text-slate-500">
+                  <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
                     {formatDateTime(operation.createdAt)}
                   </td>
 
@@ -108,7 +136,7 @@ export function PendingWithdrawalsPage() {
                         title="Ver detalle"
                         aria-label={`Ver detalle de la operación ${operation.bankFolio}`}
                         onClick={() => setSelectedOperation(operation)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
                       >
                         <Eye aria-hidden="true" className="h-4 w-4" />
                       </button>
@@ -134,7 +162,7 @@ export function PendingWithdrawalsPage() {
                 <tr>
                   <td
                     colSpan={7}
-                    className="px-4 py-12 text-center text-slate-500"
+                    className="px-4 py-12 text-center text-slate-500 dark:text-slate-400"
                   >
                     No hay retiros pendientes de entrega.
                   </td>
@@ -143,11 +171,22 @@ export function PendingWithdrawalsPage() {
             </tbody>
           </table>
         </div>
-      </div>
+      </SurfaceCard>
 
       <OperationDetailsModal
         operation={selectedOperation}
         onClose={() => setSelectedOperation(null)}
+        onOpenReceipt={(operation) => {
+          setSelectedOperation(null);
+          printWithdrawalReceiptPdfInSameTab({
+            data: buildReceiptData({
+              operation,
+              responsibleUser: currentShift?.responsibleUserName,
+            }),
+            businessIdentity,
+            preferences: receiptPreferences,
+          });
+        }}
       />
 
       <PendingWithdrawalDeliveryDialog
@@ -155,32 +194,5 @@ export function PendingWithdrawalsPage() {
         onClose={() => setOperationToDeliver(null)}
       />
     </div>
-  );
-}
-
-type SummaryCardProps = {
-  title: string;
-  value: string;
-  description: string;
-  icon: React.ReactNode;
-};
-
-function SummaryCard({ title, value, description, icon }: SummaryCardProps) {
-  return (
-    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-slate-500">{title}</p>
-
-          <p className="mt-2 text-2xl font-bold text-slate-900">{value}</p>
-
-          <p className="mt-1 text-sm text-slate-500">{description}</p>
-        </div>
-
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
-          {icon}
-        </div>
-      </div>
-    </article>
   );
 }

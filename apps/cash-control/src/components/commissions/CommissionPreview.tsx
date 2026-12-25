@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import { SurfaceCard } from "@/components/system";
+import { Calculator } from "@/components/system/icons";
 import {
   calculateCommission,
   formatCents,
@@ -17,6 +19,8 @@ type CommissionPreviewProps = {
 };
 
 export function CommissionPreview({ rules }: CommissionPreviewProps) {
+  const typeSelectId = useId();
+  const amountInputId = useId();
   const [operationType, setOperationType] =
     useState<CommissionOperationType>("deposito");
   const [amount, setAmount] = useState("50.50");
@@ -24,7 +28,11 @@ export function CommissionPreview({ rules }: CommissionPreviewProps) {
   const result = useMemo(() => {
     const amountCents = parseCurrencyToCents(amount);
     if (amountCents === null) {
-      return { amountCents, calculation: null, error: "Captura un monto válido." };
+      return {
+        amountCents,
+        calculation: null,
+        error: "Captura un monto válido.",
+      };
     }
 
     try {
@@ -54,22 +62,22 @@ export function CommissionPreview({ rules }: CommissionPreviewProps) {
     : null;
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="mb-5">
-        <h2 className="text-lg font-semibold text-slate-950">
-          Probar una comisión
-        </h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Verifica límites exactos y montos fuera de cobertura.
-        </p>
-      </div>
-
+    <SurfaceCard
+      title="Probar una comisión"
+      subtitle="Verifica límites exactos y montos fuera de cobertura."
+      icon={Calculator}
+      iconTone="violet"
+    >
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <label className="mb-2 block text-sm font-semibold text-slate-700">
+          <label
+            htmlFor={typeSelectId}
+            className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
+          >
             Tipo
           </label>
           <select
+            id={typeSelectId}
             value={operationType}
             onChange={(event) =>
               setOperationType(event.target.value as CommissionOperationType)
@@ -82,10 +90,14 @@ export function CommissionPreview({ rules }: CommissionPreviewProps) {
         </div>
 
         <div>
-          <label className="mb-2 block text-sm font-semibold text-slate-700">
+          <label
+            htmlFor={amountInputId}
+            className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200"
+          >
             Monto
           </label>
           <input
+            id={amountInputId}
             type="text"
             value={amount}
             onChange={(event) => setAmount(event.target.value)}
@@ -95,9 +107,9 @@ export function CommissionPreview({ rules }: CommissionPreviewProps) {
         </div>
       </div>
 
-      <div className="mt-5 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
+      <div className="cc-panel-inset mt-5 rounded-xl px-4 py-3.5">
         {result.calculation && result.amountCents !== null ? (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <PreviewItem
               label="Comisión calculada"
               value={formatCents(result.calculation.commissionAmountCents)}
@@ -126,20 +138,22 @@ export function CommissionPreview({ rules }: CommissionPreviewProps) {
             />
           </div>
         ) : (
-          <p className="text-sm font-medium text-amber-800">
+          <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
             {result.error ?? NO_COMMISSION_RULE_MESSAGE}
           </p>
         )}
       </div>
-    </section>
+    </SurfaceCard>
   );
 }
 
 function PreviewItem({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-xs font-semibold uppercase text-slate-400">{label}</p>
-      <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+      <p className="text-xs font-semibold uppercase text-slate-400 dark:text-slate-400">
+        {label}
+      </p>
+      <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white tabular-nums">
         {value}
       </p>
     </div>
@@ -147,4 +161,4 @@ function PreviewItem({ label, value }: { label: string; value: string }) {
 }
 
 const inputClass =
-  "w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 font-sans text-sm text-slate-900 outline-none transition placeholder:text-slate-500 focus:border-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-100";
+  "field-input rounded-xl px-4 py-3 text-sm outline-none transition";
